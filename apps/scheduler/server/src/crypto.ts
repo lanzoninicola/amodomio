@@ -1,0 +1,6 @@
+import {createCipheriv,createDecipheriv,randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
+export function hashPassword(password:string){const salt=randomBytes(16).toString('hex');return `${salt}:${scryptSync(password,salt,64).toString('hex')}`;}
+export function verifyPassword(password:string,hash:string){const [salt,value]=hash.split(':');if(!salt||!value)return false;const expected=Buffer.from(value,'hex');const actual=scryptSync(password,salt,64);return expected.length===actual.length&&timingSafeEqual(expected,actual);}
+export const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
+export function seal(value:unknown,key:string){const iv=randomBytes(12);const cipher=createCipheriv('aes-256-gcm',Buffer.from(key,'hex'),iv);const data=Buffer.concat([cipher.update(JSON.stringify(value)),cipher.final()]);return [iv,cipher.getAuthTag(),data].map(x=>x.toString('base64')).join('.');}
+export function unseal<T>(value:string,key:string):T{const [iv,tag,data]=value.split('.').map(x=>Buffer.from(x,'base64'));const decipher=createDecipheriv('aes-256-gcm',Buffer.from(key,'hex'),iv);decipher.setAuthTag(tag);return JSON.parse(Buffer.concat([decipher.update(data),decipher.final()]).toString()) as T;}
