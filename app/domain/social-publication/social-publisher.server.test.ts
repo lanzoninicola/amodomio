@@ -5,9 +5,11 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   targets: new Map<string, any>(),
   executions: [] as any[],
+  activate: vi.fn(),
 }));
 vi.mock("~/domain/content-post/content-post.server", () => ({
   getContentPost: mocks.post,
+  setContentPostStatus: mocks.activate,
   contentPostSocialSource: (id: string) => ({
     sourceType: "content-post-target",
     sourceId: id,
@@ -27,7 +29,17 @@ vi.mock(
 );
 vi.mock("~/lib/prisma/client.server", () => {
   const db: any = {
+    $queryRaw: vi.fn(async () => []),
     contentPublicationTarget: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        const target = [...mocks.targets.values()].find(
+          (t) => t.id === where.id
+        );
+        return target
+          ? { ...target, ContentPost: { status: "active", deletedAt: null } }
+          : null;
+      }),
+      findMany: vi.fn(async () => [{ contentPostId: "post" }]),
       upsert: vi.fn(async ({ create }: any) => {
         if (!mocks.targets.has(create.channel))
           mocks.targets.set(create.channel, { ...create, id: create.channel });
@@ -50,6 +62,9 @@ vi.mock("~/lib/prisma/client.server", () => {
       }),
     },
     contentPublicationExecution: {
+      findUnique: vi.fn(async ({ where }: any) =>
+        mocks.executions.find((item) => item.id === where.id)
+      ),
       create: vi.fn(async ({ data }: any) => {
         const execution = { ...data, id: String(mocks.executions.length) };
         mocks.executions.push(execution);
@@ -68,7 +83,11 @@ vi.mock("~/lib/prisma/client.server", () => {
   );
   return { default: db };
 });
-import { distributePost } from "./social-publisher.server";
+import {
+  distributePost,
+  refreshSocialPost,
+  processPendingSocialPosts,
+} from "./social-publisher.server";
 import { readSocialOptions } from "./social-publication.shared";
 const input = {
   postId: "post",
@@ -83,6 +102,8 @@ beforeEach(() => {
   mocks.targets.clear();
   mocks.executions.length = 0;
   mocks.submit.mockReset();
+  mocks.check.mockReset();
+  mocks.activate.mockReset();
   mocks.post.mockResolvedValue({
     id: "post",
     status: "active",
@@ -191,6 +212,81 @@ describe("distribuição de uma publicação", () => {
     ).rejects.toThrow("canais");
     mocks.post.mockResolvedValue({ status: "draft", Media: [] });
     await expect(distributePost(input)).rejects.toThrow("Ative");
+  });
+  it("mantém timeouts como envio sem confirmação, sem republicação automática", async () => {
+    mocks.submit.mockRejectedValue(new TypeError("fetch failed"));
+    const result = await distributePost({ ...input, channels: ["tiktok"] });
+    expect(result[0].state).toBe("unknown");
+    expect(mocks.targets.get("tiktok").status).toBe("unknown");
+    expect(mocks.executions[0].status).toBe("unknown");
+    await distributePost({ ...input, channels: ["tiktok"] });
+    expect(mocks.submit).toHaveBeenCalledOnce();
+  });
+  it("ativa rascunho somente com intenção explícita e guarda o texto enviado", async () => {
+    mocks.post.mockResolvedValue({
+      id: "post",
+      status: "draft",
+      Media: [
+        { id: "m1", kind: "image", mediaUrl: "https://example.com/a.jpg" },
+      ],
+      Targets: [],
+    });
+    mocks.submit.mockResolvedValue({
+      state: "processing",
+      externalId: "tk-1",
+      stage: "tiktok-publish",
+    });
+    await distributePost({
+      ...input,
+      channels: ["tiktok"],
+      activateDraft: true,
+    });
+    expect(mocks.activate).toHaveBeenCalledWith("post", "active");
+    expect(mocks.executions[0].response).toMatchObject({
+      title: input.title,
+      caption: input.caption,
+      mediaId: "m1",
+    });
+  });
+  it("conclui pendências pelo processador sem depender de navegador e sem repetir o envio", async () => {
+    const execution = {
+      id: "e1",
+      operation: "publish",
+      externalId: "ig-1",
+      status: "processing",
+      response: {
+        externalId: "ig-1",
+        stage: "instagram-container",
+        state: "processing",
+      },
+    };
+    const target = {
+      id: "instagram-feed",
+      channel: "instagram-feed",
+      status: "processing",
+      Executions: [execution],
+    };
+    mocks.targets.set("instagram-feed", target);
+    mocks.executions.push(execution);
+    mocks.post.mockResolvedValue({
+      id: "post",
+      status: "active",
+      Targets: [target],
+    });
+    mocks.check.mockResolvedValue({
+      externalId: "published-1",
+      stage: "instagram-published",
+      state: "active",
+    });
+    expect(await processPendingSocialPosts()).toEqual({
+      processed: 1,
+      failed: 0,
+    });
+    expect(mocks.targets.get("instagram-feed").status).toBe("active");
+    expect(mocks.executions[0].externalId).toBe("published-1");
+    await refreshSocialPost("post");
+    expect(mocks.check).toHaveBeenCalledOnce();
+    expect(mocks.submit).not.toHaveBeenCalled();
   });
   it("protege duas solicitações simultâneas contra envio duplicado", async () => {
     let finish!: (result: unknown) => void;

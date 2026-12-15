@@ -24,7 +24,8 @@
     "build:suitable-extension": "node apps/suitable-extension/build.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "crm:backfill-purchases": "node scripts/backfill-crm-purchases.cjs",
-    "test:suitable-import-db": "node scripts/verify-suitable-import-db.cjs"
+    "test:suitable-import-db": "node scripts/verify-suitable-import-db.cjs",
+    "start:social-worker": "node scripts/social-publication-worker.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

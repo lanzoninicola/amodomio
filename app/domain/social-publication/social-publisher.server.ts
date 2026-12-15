@@ -2,6 +2,7 @@ import prisma from "~/lib/prisma/client.server";
 import {
   getContentPost,
   contentPostSocialSource,
+  setContentPostStatus,
 } from "~/domain/content-post/content-post.server";
 import {
   publishStatusPublicationGroup,
@@ -34,15 +35,21 @@ export async function distributePost(input: {
   caption: string;
   options: SocialOptions;
   retryReviewed: boolean;
+  activateDraft?: boolean;
 }) {
   const post = await getContentPost(input.postId);
-  if (post.status !== "active")
+  if (
+    post.status !== "active" &&
+    !(post.status === "draft" && input.activateDraft)
+  )
     throw new Error("Ative o conteúdo antes de publicar.");
   const media = post.Media.find((item) => item.id === input.mediaId);
   if (!media) throw new Error("Selecione uma mídia desta publicação.");
   const channels = [...new Set(input.channels)];
   if (!channels.length || channels.some((channel) => !isSocialChannel(channel)))
     throw new Error("Selecione os canais de publicação.");
+  if (post.status === "draft" && input.activateDraft)
+    await setContentPostStatus(post.id, "active");
   // Each channel is independent. A platform failure must not hide successful sends to other platforms.
   const results = await Promise.allSettled(
     channels.map(async (raw) => {
@@ -88,7 +95,14 @@ export async function distributePost(input: {
             operation: "publish",
             source: "multichannel",
             status: "running",
-            response: { mediaId: channelMedia.id },
+            response: {
+              mediaId: channelMedia.id,
+              title: input.title,
+              caption: input.caption,
+              ...(channel === "youtube-shorts"
+                ? { privacy: input.options.youtubePrivacy }
+                : {}),
+            },
           },
         });
       });
@@ -130,12 +144,20 @@ export async function distributePost(input: {
             data: {
               status: result.state === "active" ? "success" : "processing",
               externalId: result.externalId,
-              response: { ...result, mediaId: channelMedia.id },
+              response: {
+                ...result,
+                mediaId: channelMedia.id,
+                title: input.title,
+                caption: input.caption,
+                ...(channel === "youtube-shorts"
+                  ? { privacy: input.options.youtubePrivacy }
+                  : {}),
+              },
               finishedAt: result.state === "active" ? new Date() : null,
             },
           }),
-          prisma.contentPublicationTarget.update({
-            where: { id: target.id },
+          prisma.contentPublicationTarget.updateMany({
+            where: { id: target.id, status: "publishing" },
             data: {
               status: result.state,
               lastPublishedAt: result.state === "active" ? new Date() : null,
@@ -162,30 +184,44 @@ export async function distributePost(input: {
           error.name !== "AbortError"
             ? error.message
             : "Não foi possível confirmar o envio. Confira a conta antes de tentar novamente.";
+        const unknown =
+          error instanceof TypeError ||
+          (error instanceof Error &&
+            ["TimeoutError", "AbortError"].includes(error.name)) ||
+          /sem confirmação|não confirmou|confira.*antes/i.test(message);
+        const state = result ? "processing" : unknown ? "unknown" : "failed";
         await prisma.$transaction([
           prisma.contentPublicationExecution.update({
             where: { id: execution.id },
             data: {
-              status: "error",
+              status: result ? "processing" : unknown ? "unknown" : "error",
               error: message,
               finishedAt: new Date(),
               ...(result
                 ? {
                     externalId: result.externalId,
-                    response: { ...result, mediaId: channelMedia.id },
+                    response: {
+                      ...result,
+                      mediaId: channelMedia.id,
+                      title: input.title,
+                      caption: input.caption,
+                      ...(channel === "youtube-shorts"
+                        ? { privacy: input.options.youtubePrivacy }
+                        : {}),
+                    },
                   }
                 : {}),
             },
           }),
-          prisma.contentPublicationTarget.update({
-            where: { id: target.id },
+          prisma.contentPublicationTarget.updateMany({
+            where: { id: target.id, status: "publishing" },
             data: {
-              status: result ? "processing" : "failed",
+              status: state,
               lastError: message,
             },
           }),
         ]);
-        return { channel, state: result ? "processing" : "failed", message };
+        return { channel, state, message };
       }
     })
   );
@@ -215,7 +251,6 @@ export async function refreshSocialPost(postId: string) {
           item.operation === "publish" && item.externalId && item.response
       );
       if (!execution) return;
-      const previous = execution.response as unknown as PublishResult;
       // The lock serializes Instagram media_publish across concurrent status requests.
       return prisma.$transaction(
         async (tx) => {
@@ -224,11 +259,25 @@ export async function refreshSocialPost(postId: string) {
             where: { id: execution.id },
           });
           if (!latest || latest.status === "success") return;
+          const current = await tx.contentPublicationTarget.findUnique({
+            where: { id: target.id },
+            include: {
+              ContentPost: { select: { status: true, deletedAt: true } },
+            },
+          });
+          if (
+            !current ||
+            current.status !== "processing" ||
+            current.deletedAt ||
+            current.ContentPost.status !== "active" ||
+            current.ContentPost.deletedAt
+          )
+            return;
           let result: PublishResult;
           try {
             result = await checkSocial(
               target.channel as SocialChannel,
-              previous
+              latest.response as unknown as PublishResult
             );
           } catch (error) {
             const terminal = error instanceof RejectedPublicationError;
@@ -262,8 +311,8 @@ export async function refreshSocialPost(postId: string) {
               finishedAt: result.state === "active" ? new Date() : null,
             },
           });
-          await tx.contentPublicationTarget.update({
-            where: { id: target.id },
+          await tx.contentPublicationTarget.updateMany({
+            where: { id: target.id, status: "processing" },
             data: {
               status: result.state,
               lastPublishedAt: result.state === "active" ? new Date() : null,
@@ -296,4 +345,32 @@ export async function releaseStaleSocialPost(postId: string) {
         "Envio interrompido. Confira a conta antes de tentar novamente.",
     },
   });
+}
+
+/** Called by the authenticated scheduler endpoint, independently of browser sessions. */
+export async function processPendingSocialPosts() {
+  const targets = await prisma.contentPublicationTarget.findMany({
+    where: {
+      status: "processing",
+      deletedAt: null,
+      channel: { in: Object.keys(SOCIAL_LABELS) },
+      ContentPost: { status: "active", deletedAt: null },
+    },
+    select: { contentPostId: true },
+    distinct: ["contentPostId"],
+    orderBy: { updatedAt: "asc" },
+    take: 1,
+  });
+  // Bound concurrency to avoid exhausting the connection pool and platform limits.
+  let processed = 0,
+    failed = 0;
+  for (const target of targets) {
+    try {
+      await refreshSocialPost(target.contentPostId);
+      processed++;
+    } catch {
+      failed++;
+    }
+  }
+  return { processed, failed };
 }

@@ -24,7 +24,11 @@ import {
   publicMediaUrl,
   RejectedPublicationError,
 } from "./social-adapters.server";
-import { readSocialOptions, validateMedia } from "./social-publication.shared";
+import {
+  readSocialOptions,
+  validateMedia,
+  safePublicationUrl,
+} from "./social-publication.shared";
 const options = {
   ...readSocialOptions(new FormData()),
   consent: true,
@@ -203,6 +207,18 @@ describe("publicação em canais externos", () => {
     await expect(
       submitSocial("tiktok", media, "Pão", "", options)
     ).rejects.not.toThrow("SECRET");
+  });
+  it("só exibe links de publicação HTTPS de plataformas conhecidas", () => {
+    expect(safePublicationUrl("https://www.youtube.com/shorts/123")).toBe(
+      "https://www.youtube.com/shorts/123"
+    );
+    for (const url of [
+      "javascript:alert(1)",
+      "https://www.youtube.com.evil.example/a",
+      "https://secret@www.google.com/a",
+      "http://www.google.com/a",
+    ])
+      expect(safePublicationUrl(url)).toBeNull();
   });
   it("recusa mídia local, sem HTTPS e com credenciais na URL", () => {
     for (const url of [
