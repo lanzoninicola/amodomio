@@ -52,9 +52,13 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
 });
-async function authorization() {
+async function authorization(returnTo?: string) {
   const response = await beginSocialOAuth(
-    new Request("https://www.amodomio.com.br/auth/social/tiktok"),
+    new Request(
+      `https://www.amodomio.com.br/auth/social/tiktok${
+        returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""
+      }`
+    ),
     "tiktok"
   );
   const location = new URL(response.headers.get("location")!);
@@ -109,6 +113,45 @@ describe("autorização das contas sociais", () => {
     expect(response.status).toBe(302);
     expect(mocks.rows[0].value).not.toContain("SECRET");
     expect(await socialAccessToken("tiktok")).toBe("SECRET-ACCESS-TOKEN");
+  });
+  it("retorna ao cadastro de origem sem permitir redirecionamento externo", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          access_token: "token",
+          refresh_token: "refresh",
+          expires_in: 3600,
+          scope: "user.info.basic,video.publish",
+        })
+      )
+    );
+    const valid = await authorization(
+      "/admin/marketing/publicacoes/post-123/distribuir"
+    );
+    const response = await finishSocialOAuth(
+      callback(valid.state!, valid.cookie),
+      "tiktok"
+    );
+    expect(response.headers.get("location")).toBe(
+      "/admin/marketing/publicacoes/post-123/distribuir?connection=connected"
+    );
+    const invalid = await authorization("https://evil.example.com");
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          access_token: "token",
+          expires_in: 3600,
+          scope: "user.info.basic,video.publish",
+        })
+      )
+    );
+    const fallback = await finishSocialOAuth(
+      callback(invalid.state!, invalid.cookie),
+      "tiktok"
+    );
+    expect(fallback.headers.get("location")).toBe(
+      "/admin/marketing/publicacoes?connection=connected"
+    );
   });
   it("não salva uma autorização sem a permissão de publicação", async () => {
     const { state, cookie } = await authorization();

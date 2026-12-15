@@ -7,10 +7,9 @@ Stories e WhatsApp existentes continuam disponíveis.
 
 Cada canal tem uma execução e um estado próprios. `publishing` bloqueia envios
 concorrentes; `processing` guarda o identificador externo sem afirmar que o post
-está publicado. Enquanto a tela estiver aberta, consulta os canais em
-processamento a cada 15 segundos. Também há consulta manual. Não há worker em
-segundo plano nesta implementação: especialmente no Instagram, mantenha a tela
-aberta até a confirmação, pois `media_publish` ocorre após o container ficar pronto.
+está publicado. A tela consulta os canais em processamento a cada 15 segundos e oferece consulta
+manual. O processador descrito abaixo permite concluir os envios com o navegador
+fechado, incluindo `media_publish` do Instagram após o container ficar pronto.
 
 Canais já enviados são ignorados nas novas tentativas. Falhas exigem conferir a
 conta e marcar a confirmação de nova tentativa. Um envio interrompido por mais
@@ -104,3 +103,62 @@ a tela exibe o nome do canal YouTube autorizado. A unidade do Perfil da Empresa
 - https://developers.google.com/my-business/reference/rest/v4/accounts.locations.localPosts
 - https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
 - https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/content-publishing
+
+## Operação e experiência de uso
+
+- A mídia e o texto podem ser preparados enquanto as conexões são verificadas.
+- **Salvar texto** salva título e legenda no conteúdo sem enviar aos canais.
+- **Ativar e publicar** ativa um rascunho somente por ação explícita do operador.
+- Cada canal mostra a conta, a disponibilidade e o estado do envio. Envios já
+  realizados ficam bloqueados para evitar duplicação.
+- Opções de privacidade, interações e identificação comercial aparecem somente
+  para os canais selecionados. A privacidade do TikTok exige escolha a cada envio.
+- As falhas não apagam os resultados dos demais canais. Um timeout fica como
+  **Conferir envio**, pois o serviço pode ter recebido a publicação.
+- A autorização OAuth retorna ao cadastro de origem; a integração só recebe
+  caminhos locais válidos como retorno.
+
+## Processador de pendências (necessário para concluir com a tela fechada)
+
+Há duas formas de executar a mesma rotina, sem dependências adicionais:
+
+1. Processo contínuo no servidor/Dokploy, separado do servidor web:
+
+   ```bash
+   npm run start:social-worker
+   ```
+
+   Configure `SOCIAL_WORKER_BASE_URL=https://www.amodomio.com.br` e a mesma
+   `VITE_REST_API_SECRET_KEY` utilizada pela API existente. O script carrega o
+   `.env` local, consulta a API a cada 15 segundos, não sobrepõe consultas e
+   encerra com SIGINT/SIGTERM. Use HTTPS ao apontar para servidor remoto.
+
+2. Scheduler externo chamando `POST /api/social-publications/process-pending`
+   com o header `x-api-key`, no máximo seis vezes por minuto.
+
+A API consulta um cadastro por ciclo, prioriza os mais antigos e mantém locks
+no banco para que consultas simultâneas não republiquem o mesmo container.
+Ela só processa conteúdo ativo e nunca inicia um novo upload automaticamente.
+Falhas de consulta preservam o identificador externo para a próxima consulta.
+
+O código não inicia nem implanta o processo remoto automaticamente. Sem o worker
+ou scheduler configurado, mantenha a página aberta até a confirmação. A mudança
+não requer alterações no schema ou migrações.
+
+## Documentos públicos para configuração dos apps
+
+Os diretórios `/terms` e `/privacy` organizam os documentos por serviço. Para a
+central de publicações, use as páginas específicas nos painéis dos provedores:
+
+- Termos: https://www.amodomio.com.br/terms/publicacoes
+- Privacidade: https://www.amodomio.com.br/privacy/publicacoes
+- Contato para suporte e solicitações sobre dados: info@amodomio.com.br
+
+As páginas são públicas, não exigem login ou consulta ao banco e contêm seções
+para TikTok, Instagram, Perfil da Empresa no Google, YouTube e WhatsApp Status.
+Os links também aparecem no formulário de publicação. A declaração descreve o
+módulo existente e não representa aprovação de aplicativos nem certificação
+jurídica. A equipe deve manter os documentos e o atendimento das solicitações
+alinhados à operação real, inclusive retenção, revogação e exclusão.
+
+Estas URLs só estarão disponíveis no domínio público depois do deploy.

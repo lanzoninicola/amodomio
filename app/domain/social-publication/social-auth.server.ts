@@ -132,6 +132,14 @@ export async function beginSocialOAuth(
     storage = sessionStorage();
   const session = await storage.getSession(),
     state = randomBytes(32).toString("hex");
+  const requestedReturn =
+    new URL(request.url).searchParams.get("returnTo") || "";
+  if (
+    /^\/admin\/marketing\/publicacoes\/[a-zA-Z0-9-]+\/distribuir$/.test(
+      requestedReturn
+    )
+  )
+    session.set("returnTo", requestedReturn);
   session.set("state", state);
   session.set("provider", provider);
   session.set("user", user.email);
@@ -205,8 +213,9 @@ export async function finishSocialOAuth(
       status: 400,
       headers,
     });
+  const returnTo = session.get("returnTo") || "/admin/marketing/publicacoes";
   if (url.searchParams.has("error"))
-    return redirect("/admin/marketing/publicacoes?connection=denied", {
+    return redirect(`${returnTo}?connection=denied`, {
       headers,
     });
   const code = url.searchParams.get("code");
@@ -229,7 +238,7 @@ export async function finishSocialOAuth(
     scope: payload.scope,
     expiresAt: Date.now() + Number(payload.expires_in) * 1000,
   });
-  return redirect("/admin/marketing/publicacoes?connection=connected", {
+  return redirect(`${returnTo}?connection=connected`, {
     headers,
   });
 }

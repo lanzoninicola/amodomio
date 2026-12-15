@@ -74,3 +74,25 @@ export function validateMedia(
       `A legenda excede o limite de ${limit} caracteres deste canal.`
     );
 }
+
+/** Only link to known platform destinations; provider response URLs are untrusted. */
+export function safePublicationUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      [
+        "www.youtube.com",
+        "youtube.com",
+        "www.google.com",
+        "google.com",
+        "maps.google.com",
+      ].includes(url.hostname)
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
