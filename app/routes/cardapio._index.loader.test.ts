@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   findTags: vi.fn(),
   postFindFirst: vi.fn(),
   settingFindFirst: vi.fn(),
+  targetFindMany: vi.fn(),
   getCardapioItemsSourceResolution: vi.fn(),
   getEngagementSettings: vi.fn(),
   redisGetJson: vi.fn(),
@@ -28,6 +29,9 @@ vi.mock("~/lib/prisma/client.server", () => ({
   default: {
     post: {
       findFirst: mocks.postFindFirst,
+    },
+    contentPublicationTarget: {
+      findMany: mocks.targetFindMany,
     },
     setting: {
       findFirst: mocks.settingFindFirst,
@@ -61,6 +65,7 @@ function buildArgs(url = "http://localhost/cardapio") {
 describe("cardapio._index loader (blocker guard)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.targetFindMany.mockResolvedValue([]);
     vi.stubGlobal("fetch", mocks.fetch);
 
     mocks.findItems.mockReturnValue(Promise.resolve([{ id: "item-1" }]));
@@ -125,7 +130,7 @@ describe("cardapio._index loader (blocker guard)", () => {
     mocks.redisGetJson.mockResolvedValueOnce({
       items: [{ id: "cached-item-1" }],
       tags: [{ id: "cached-tag-1", name: "pizza" }],
-      postFeatured: null,
+      featuredSections: [],
       reelUrls: [],
       cardapioItemsSource: {
         configuredSource: "menu_items",
