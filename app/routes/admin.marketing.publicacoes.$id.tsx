@@ -37,6 +37,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => [
 ];
 
 const navigation = [
+  { label: "Publicar nos canais", to: "distribuir" },
   { label: "Conteúdo", to: "conteudo" },
   { label: "Mídias", to: "midias" },
   { label: "Cardápio", to: "cardapio" },
@@ -71,7 +72,6 @@ export default function ContentPostLayout() {
   return (
     <div className="flex min-w-0 max-w-5xl flex-col gap-5 pb-12 sm:gap-6">
       <div className="space-y-4">
-
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <h1 className="break-words text-xl font-semibold sm:text-2xl">
@@ -96,8 +96,8 @@ export default function ContentPostLayout() {
                 <AlertDialogTitle>Eliminar publicação?</AlertDialogTitle>
                 <AlertDialogDescription>
                   O cardápio será atualizado imediatamente. Publicações sociais
-                  já exibidas aguardam a expiração quando a plataforma não
-                  permite remoção.
+                  de Status e Stories aguardam a expiração. Posts permanentes
+                  precisam ser removidos na própria rede.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <Form method="post">
@@ -127,9 +127,10 @@ export default function ContentPostLayout() {
               key={item.to}
               to={item.to}
               className={({ isActive }) =>
-                `inline-flex min-h-11 items-center border-b-2 text-sm font-medium ${isActive
-                  ? "border-slate-950 text-slate-950"
-                  : "border-transparent text-slate-400"
+                `inline-flex min-h-11 items-center border-b-2 text-sm font-medium ${
+                  isActive
+                    ? "border-slate-950 text-slate-950"
+                    : "border-transparent text-slate-400"
                 }`
               }
             >

@@ -43,8 +43,8 @@ export default function AdminMarketingContentPostsLayout() {
               Publicações
             </h1>
             <p className="text-sm text-slate-500">
-              Crie o conteúdo uma vez e distribua para cardápio, WhatsApp e
-              Instagram.
+              Crie o conteúdo uma vez e distribua para WhatsApp, Instagram,
+              TikTok, Google Meu Negócio, YouTube e cardápio.
             </p>
           </div>
         </section>

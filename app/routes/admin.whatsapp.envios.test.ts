@@ -1,3 +1,4 @@
+vi.mock("~/domain/whatsapp/whatsapp-settings.server", () => ({ getWhatsappProvider: vi.fn().mockResolvedValue("zapi") }));
 import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -27,7 +28,7 @@ vi.mock("~/domain/z-api/zapi-client.server", async (original) => {
   return { ...actual, getZapiConnection: vi.fn() };
 });
 vi.mock("@config/env", () => ({ env: {} }));
-import { action } from "./admin.zapi.envios";
+import { action } from "./admin.whatsapp.envios";
 import { ZApiError } from "~/domain/z-api/zapi-client.server";
 const args = (
   intent = "reconnect",
@@ -35,7 +36,7 @@ const args = (
   method = "POST"
 ) =>
   ({
-    request: new Request("https://app.test/admin/zapi/envios", {
+    request: new Request("https://app.test/admin/whatsapp/envios", {
       method,
       headers: { Origin: origin },
       ...(method === "POST"

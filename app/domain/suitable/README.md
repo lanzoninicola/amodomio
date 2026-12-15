@@ -172,3 +172,11 @@ O botão de pausa/retomada fica à direita da barra de ações do KDS, com ícon
 status ao lado (Ativa, Pausada ou Com falha). Durante a pausa, o banner e a lista
 de pedidos em entrada ficam ocultos; o status e o controle permanecem acessíveis.
 Toolbar e painel compartilham a mesma consulta e o mesmo estado pelo provider.
+
+## Filtro do dia selecionado
+
+O layout envia `?date=AAAA-MM-DD` para `/api/suitable/inbox`. Pedidos, contador de
+falhas, última importação e recuperação do painel são limitados ao dia selecionado,
+por `createdAt` da inbox, com intervalo de meia-noite a meia-noite em
+`America/Sao_Paulo` (fim exclusivo). Ao trocar o dia, respostas do dia anterior
+ficam ocultas até chegar a nova consulta. A pausa continua sendo global.

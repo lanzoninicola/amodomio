@@ -1,3 +1,5 @@
+import { preservesLineDates } from "~/domain/stock-movement/stock-import-date-policy";
+import { isCostIncrease } from "~/domain/stock-movement/cost-review";
 import {
   Form,
   Link,
@@ -71,7 +73,6 @@ import {
   supplierReconciliationLabel,
 } from "~/routes/admin.import-stock-movements.$batchId";
 
-const COST_DISCREPANCY_THRESHOLD = 0.3;
 
 function formatDateTimeLocalValue(value: unknown) {
   if (!value) return "";
@@ -198,9 +199,7 @@ function hasCostDiscrepancy(
   if (!hint?.lastCostPerUnit || hint.lastCostPerUnit <= 0) return false;
   const converted = Number(line.convertedCostAmount);
   if (!Number.isFinite(converted) || converted <= 0) return false;
-  const discrepancy =
-    Math.abs(converted - hint.lastCostPerUnit) / hint.lastCostPerUnit;
-  return discrepancy > COST_DISCREPANCY_THRESHOLD;
+  return isCostIncrease(converted, hint.lastCostPerUnit);
 }
 
 function hasCostAmountDiscrepancy(
@@ -210,10 +209,7 @@ function hasCostAmountDiscrepancy(
   if (!hint?.lastCostPerUnit || hint.lastCostPerUnit <= 0) return false;
   const converted = Number(costAmount);
   if (!Number.isFinite(converted) || converted <= 0) return false;
-  return (
-    Math.abs(converted - hint.lastCostPerUnit) / hint.lastCostPerUnit >
-    COST_DISCREPANCY_THRESHOLD
-  );
+  return isCostIncrease(converted, hint.lastCostPerUnit);
 }
 
 function CostHistoryHint({
@@ -3014,6 +3010,8 @@ export function ImportStockLinesPanel({
                   )}
                   <ImportBatchSubmitDialog
                     batchId={selectedBatch.id}
+                    batchCreatedAt={selectedBatch.createdAt}
+                    preserveLineDates={preservesLineDates(selectedBatch)}
                     readyToImport={summary?.readyToImport || 0}
                     isImportingBatch={isImportingBatch}
                     lines={lines}

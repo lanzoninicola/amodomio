@@ -62,3 +62,9 @@ it("hides incoming orders while paused and keeps resume and status in the toolba
   expect(html).not.toContain("Ver diagnóstico técnico");
   expect(html).not.toContain("aguardando recuperação");
 });
+it("does not display a response belonging to the previously selected day", () => {
+  state.data.date = "2026-11-25";
+  const html = renderToStaticMarkup(createElement(SuitableIntegrationProvider, { selectedDay: "2026-11-24", children: createElement(SuitableInboxPanel) }));
+  expect(html).not.toContain("#1");
+  expect(html).not.toContain("aguardando recuperação");
+});

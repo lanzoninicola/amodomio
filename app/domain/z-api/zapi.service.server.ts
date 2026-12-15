@@ -1,4 +1,5 @@
-import { zapiInstancePath, zapiRequest, ZApiError } from "./zapi-client.server";
+import { whatsappRequest, type WhatsappRequestOptions } from "~/domain/whatsapp/whatsapp-provider.server";
+import { zapiInstancePath, ZApiError } from "./zapi-client.server";
 import {
   ContactsResponse,
   ProfilePictureResponse,
@@ -115,26 +116,26 @@ function parsePageNumber(value: unknown, fallback: number) {
 
 export async function sendTextMessage(
   payload: SendTextRequest,
-  options?: { timeoutMs?: number; trackCrm?: boolean; crmSource?: string }
+  options?: WhatsappRequestOptions & { trackCrm?: boolean; crmSource?: string }
 ): Promise<SendMessageResponse> {
   const phone = assertPhone(payload?.phone);
   const message = assertMessage(payload?.message);
 
-  const response = await zapiRequest<SendMessageResponse>(
+  const response = await whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-text`,
     { phone, message },
-    { timeoutMs: options?.timeoutMs }
+    { timeoutMs: options?.timeoutMs, provider: options?.provider }
   );
 
   if (options?.trackCrm !== false) {
     await logCrmWhatsappSentEventByPhone({
       phone,
-      source: options?.crmSource || "zapi-send-text",
+      source: options?.crmSource || `${response.provider || "zapi"}-send-text`,
       messageText: message,
       externalId: response.messageId || response.id || null,
       payload: {
-        channel: "zapi-send-text",
+        channel: `${response.provider || "zapi"}-send-text`,
         fromMe: true,
         wppResponse: response,
       },
@@ -151,7 +152,7 @@ export async function sendTextMessage(
 
 export async function sendVideoMessage(
   payload: SendVideoRequest,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<SendMessageResponse> {
   const phone = assertPhone(payload?.phone);
   const video = assertVideoUrl(payload?.video);
@@ -164,7 +165,7 @@ export async function sendVideoMessage(
   if (caption) body.caption = caption;
   if (viewOnce !== undefined) body.viewOnce = viewOnce;
 
-  return zapiRequest<SendMessageResponse>(
+  return whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-video`,
     body,
@@ -174,7 +175,7 @@ export async function sendVideoMessage(
 
 export async function sendImageMessage(
   payload: SendImageRequest,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<SendMessageResponse> {
   const phone = assertPhone(payload?.phone);
   const image = assertImageUrl(payload?.image);
@@ -187,7 +188,7 @@ export async function sendImageMessage(
   if (caption) body.caption = caption;
   if (viewOnce !== undefined) body.viewOnce = viewOnce;
 
-  return zapiRequest<SendMessageResponse>(
+  return whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-image`,
     body,
@@ -197,14 +198,14 @@ export async function sendImageMessage(
 
 export async function sendVideoStatus(
   payload: SendVideoStatusRequest,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<SendMessageResponse> {
   const video = assertVideoUrl(payload?.video);
   const caption = payload?.caption?.trim();
   const body: Record<string, any> = { video };
   if (caption) body.caption = caption;
 
-  return zapiRequest<SendMessageResponse>(
+  return whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-video-status`,
     body,
@@ -214,14 +215,14 @@ export async function sendVideoStatus(
 
 export async function sendImageStatus(
   payload: SendImageStatusRequest,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<SendMessageResponse> {
   const image = assertImageUrl(payload?.image);
   const caption = payload?.caption?.trim();
   const body: Record<string, any> = { image };
   if (caption) body.caption = caption;
 
-  return zapiRequest<SendMessageResponse>(
+  return whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-image-status`,
     body,
@@ -231,11 +232,11 @@ export async function sendImageStatus(
 
 export async function sendTextStatus(
   payload: SendTextStatusRequest,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<SendMessageResponse> {
   const message = assertMessage(payload?.message);
 
-  return zapiRequest<SendMessageResponse>(
+  return whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-text-status`,
     { message },
@@ -245,7 +246,7 @@ export async function sendTextStatus(
 
 export async function sendButtonActionsMessage(
   payload: SendButtonActionsRequest,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<SendMessageResponse> {
   const phone = assertPhone(payload?.phone);
   const message = assertMessage(payload?.message);
@@ -255,7 +256,7 @@ export async function sendButtonActionsMessage(
   const body: Record<string, any> = { phone, message, buttonActions };
   if (footerText) body.footerText = footerText;
 
-  return zapiRequest<SendMessageResponse>(
+  return whatsappRequest<SendMessageResponse>(
     "POST",
     `${zapiInstancePath}/send-button-actions`,
     body,
@@ -266,7 +267,7 @@ export async function sendButtonActionsMessage(
 export async function listContacts(params: {
   page?: number | string;
   pageSize?: number | string;
-}): Promise<ContactsResponse> {
+}, options?: WhatsappRequestOptions): Promise<ContactsResponse> {
   const page = parsePageNumber(params?.page, DEFAULT_CONTACTS_PAGE);
   const pageSize = parsePageNumber(
     params?.pageSize,
@@ -278,20 +279,22 @@ export async function listContacts(params: {
     pageSize: String(pageSize),
   });
 
-  return zapiRequest<ContactsResponse>(
+  return whatsappRequest<ContactsResponse>(
     "GET",
-    `${zapiInstancePath}/contacts?${searchParams.toString()}`
+    `${zapiInstancePath}/contacts?${searchParams.toString()}`,
+    undefined,
+    options
   );
 }
 
 export async function getContactProfilePicture(
   phone: string,
-  options?: { timeoutMs?: number }
+  options?: WhatsappRequestOptions
 ): Promise<ProfilePictureResponse> {
   const normalized = assertPhone(phone);
   const searchParams = new URLSearchParams({ phone: normalized });
 
-  return zapiRequest<ProfilePictureResponse>(
+  return whatsappRequest<ProfilePictureResponse>(
     "GET",
     `${zapiInstancePath}/profile-picture?${searchParams.toString()}`,
     undefined,

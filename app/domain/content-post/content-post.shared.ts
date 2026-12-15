@@ -2,6 +2,10 @@ export const CONTENT_POST_CHANNELS = {
   CARDAPIO_FEATURED: "cardapio-featured",
   WHATSAPP_STATUS: "whatsapp-status",
   INSTAGRAM_STORY: "instagram-story",
+  INSTAGRAM_FEED: "instagram-feed",
+  TIKTOK: "tiktok",
+  GOOGLE_BUSINESS: "google-business",
+  YOUTUBE_SHORTS: "youtube-shorts",
 } as const;
 
 export type ContentPostChannel =

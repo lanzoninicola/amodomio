@@ -1,3 +1,4 @@
+import { suitableInboxDay } from "~/domain/suitable/inbox-day";
 import { waitUntil } from "@vercel/functions";
 import { processSuitablePendingOrders } from "~/domain/suitable/process-pending.server";
 import { suitableDisplayNumber } from "~/domain/suitable/order-display";
@@ -11,14 +12,18 @@ import type { SuitableOrderDetails } from "~/domain/suitable/suitable-client.ser
 export async function loader({ request }: LoaderFunctionArgs) {
   if (!(await authenticator.isAuthenticated(request)))
     return json({ ok: false, paused: false, orders: [] }, { status: 401 });
+  let selected;
+  try { selected = suitableInboxDay(new URL(request.url).searchParams.get("date")); }
+  catch { return json({ ok: false, error: "Data inválida. Use AAAA-MM-DD.", orders: [] }, { status: 400 }); }
+  const { day, createdAt } = selected;
   const settings = await getSuitableSettings();
-  if (!settings.paused) waitUntil(processSuitablePendingOrders().catch(() => console.error("[Suitable pending_processing_failed] etapa=process_pending")));
+  if (!settings.paused) waitUntil(processSuitablePendingOrders(createdAt).catch(() => console.error("[Suitable pending_processing_failed] etapa=process_pending")));
   const [lastEvent, errorCount, lastImport] = await Promise.all([
-    prisma.suitableWebhookEvent.findFirst({ orderBy: { createdAt: "desc" } }),
+    prisma.suitableWebhookEvent.findFirst({ where: { createdAt }, orderBy: { createdAt: "desc" } }),
     prisma.suitableOrderInbox.count({
-      where: { status: "pending", fetchError: { not: null } },
+      where: { createdAt, status: "pending", fetchError: { not: null } },
     }),
-    prisma.suitableOrderInbox.findFirst({ where: { status: "imported" }, orderBy: { updatedAt: "desc" }, select: { updatedAt: true } }),
+    prisma.suitableOrderInbox.findFirst({ where: { createdAt, status: "imported" }, orderBy: { updatedAt: "desc" }, select: { updatedAt: true } }),
   ]);
   const configured = Boolean(
     process.env.SUITABLE_CLIENT_ID &&
@@ -26,7 +31,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       process.env.SUITABLE_WEBHOOK_SECRET
   );
   const rows = await prisma.suitableOrderInbox.findMany({
-    where: { status: "pending" },
+    where: { createdAt, status: "pending" },
     orderBy: { createdAt: "asc" },
     take: 50,
   });
@@ -41,6 +46,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   }));
   return json({
     ok: true,
+    date: day,
     paused: settings.paused,
     status: {
       configured,

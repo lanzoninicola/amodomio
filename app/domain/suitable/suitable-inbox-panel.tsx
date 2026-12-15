@@ -20,6 +20,7 @@ type InboxOrder = {
 };
 
 type InboxData = {
+  date?: string;
   paused: boolean;
   status?: { configured: boolean; lastEventAt: string | null; errorCount: number; lastImportedAt?: string | null };
   orders: InboxOrder[];
@@ -53,8 +54,10 @@ function beep() {
   }
 }
 
-function useSuitableIntegrationState() {
+function useSuitableIntegrationState(selectedDay?: string) {
   const list = useFetcher<InboxData>();
+  const inboxUrl = `/api/suitable/inbox${selectedDay ? `?date=${encodeURIComponent(selectedDay)}` : ""}`;
+  const data = list.data && (!selectedDay || list.data.date === selectedDay) ? list.data : undefined;
   const revalidator = useRevalidator();
   const lastImportVersion = useRef<string | null>(null);
   const dismissFx = useFetcher<ActionData>();
@@ -66,35 +69,39 @@ function useSuitableIntegrationState() {
   const seen = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    list.load("/api/suitable/inbox");
-    const t = setInterval(() => list.load("/api/suitable/inbox"), 15_000);
+    seen.current = null;
+    lastImportVersion.current = null;
+    setFlash(false);
+    setConfirm(null);
+    list.load(inboxUrl);
+    const t = setInterval(() => list.load(inboxUrl), 15_000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [inboxUrl]);
 
   useEffect(() => {
     if ([dismissFx, pauseFx, retryFx].some((fx) => fx.state === "idle" && fx.data)) {
-      list.load("/api/suitable/inbox");
+      list.load(inboxUrl);
       setConfirm(null);
     }
     // Recarrega após concluir uma ação, sem depender da identidade dos fetchers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dismissFx.state, pauseFx.state, retryFx.state]);
+  }, [dismissFx.state, pauseFx.state, retryFx.state, inboxUrl]);
   useEffect(() => {
-    const version = list.data?.status?.lastImportedAt;
+    const version = data?.status?.lastImportedAt;
     if (version && version !== lastImportVersion.current) {
       lastImportVersion.current = version;
       revalidator.revalidate();
     }
-  }, [list.data?.status?.lastImportedAt, revalidator]);
+  }, [data?.status?.lastImportedAt, revalidator]);
 
-  const orders = list.data?.orders ?? [];
-  const paused = list.data?.paused ?? false;
-  const st = list.data?.status;
+  const orders = data?.orders ?? [];
+  const paused = data?.paused ?? false;
+  const st = data?.status;
 
   // Aviso de pedido novo: som + destaque (não toca na primeira carga)
   useEffect(() => {
-    if (!list.data) return;
+    if (!data) return;
     const ids = new Set(orders.map((o) => o.id));
     if (seen.current && orders.some((o) => !seen.current!.has(o.id))) {
       if (!paused) beep();
@@ -104,7 +111,7 @@ function useSuitableIntegrationState() {
       return () => clearTimeout(t);
     }
     seen.current = ids;
-  }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const problem = st && (!st.configured || st.errorCount > 0);
   const tone = !st
@@ -132,13 +139,13 @@ function useSuitableIntegrationState() {
 
   const error = [dismissFx, pauseFx, retryFx].find((f) => f.data?.ok === false)?.data?.error;
 
-  return { list, dismissFx, pauseFx, retryFx, confirm, setConfirm, showDetails, setShowDetails, flash, orders, paused, st, problem, palette, message, error };
+  return { list, data, dismissFx, pauseFx, retryFx, confirm, setConfirm, showDetails, setShowDetails, flash, orders, paused, st, problem, palette, message, error };
 }
 
 const SuitableIntegrationContext = createContext<ReturnType<typeof useSuitableIntegrationState> | null>(null);
 
-export function SuitableIntegrationProvider({ children }: { children: ReactNode }) {
-  const state = useSuitableIntegrationState();
+export function SuitableIntegrationProvider({ children, selectedDay }: { children: ReactNode; selectedDay?: string }) {
+  const state = useSuitableIntegrationState(selectedDay);
   return <SuitableIntegrationContext.Provider value={state}>{children}</SuitableIntegrationContext.Provider>;
 }
 
@@ -149,16 +156,16 @@ function useSuitableIntegration() {
 }
 
 export function SuitableIntegrationToolbar() {
-  const { list, paused, st, pauseFx } = useSuitableIntegration();
-  const label = !list.data ? "Verificando" : paused ? "Pausada" : !st?.configured || st.errorCount > 0 ? "Com falha" : "Ativa";
-  const color = !list.data ? "bg-slate-400" : paused ? "bg-amber-500" : !st?.configured || st.errorCount > 0 ? "bg-red-500" : "bg-emerald-500";
+  const { data, paused, st, pauseFx } = useSuitableIntegration();
+  const label = !data ? "Verificando" : paused ? "Pausada" : !st?.configured || st.errorCount > 0 ? "Com falha" : "Ativa";
+  const color = !data ? "bg-slate-400" : paused ? "bg-amber-500" : !st?.configured || st.errorCount > 0 ? "bg-red-500" : "bg-emerald-500";
   const actionLabel = paused ? "Retomar integração Suitable" : "Pausar integração Suitable";
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 lg:ml-auto">
       <pauseFx.Form method="post" action="/admin/suitable-api">
         <input type="hidden" name="paused" value={String(!paused)} />
         <Button type="submit" name="_action" value="setPaused" size="icon" variant="outline"
-          className="h-9 w-9" disabled={!list.data || pauseFx.state !== "idle"} title={actionLabel} aria-label={actionLabel}>
+          className="h-9 w-9" disabled={!data || pauseFx.state !== "idle"} title={actionLabel} aria-label={actionLabel}>
           {pauseFx.state !== "idle" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : paused ? <Play className="h-4 w-4" aria-hidden="true" /> : <Pause className="h-4 w-4" aria-hidden="true" />}
         </Button>
       </pauseFx.Form>
@@ -172,8 +179,8 @@ export function SuitableIntegrationToolbar() {
 }
 
 export function SuitableInboxPanel({ readOnly }: { readOnly?: boolean }) {
-  const { list, dismissFx, retryFx, confirm, setConfirm, showDetails, setShowDetails, flash, orders, paused, st, problem, palette, message, error } = useSuitableIntegration();
-  if (!list.data || paused) return null;
+  const { data, dismissFx, retryFx, confirm, setConfirm, showDetails, setShowDetails, flash, orders, paused, st, problem, palette, message, error } = useSuitableIntegration();
+  if (!data || paused) return null;
 
   return (
     <div

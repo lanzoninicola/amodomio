@@ -1,3 +1,4 @@
+import { WHATSAPP_PROVIDER_LABELS, type WhatsappProvider } from "~/domain/whatsapp/whatsapp-provider";
 import { Link } from "@remix-run/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, RefreshCw, QrCode, ExternalLink } from "lucide-react";
@@ -22,6 +23,7 @@ import { ZapiReconnectionControls } from "./reconnection-controls";
 import WhatsAppIcon from "~/components/primitives/whatsapp/whatsapp-icon";
 
 export function useWhatsappHeaderStatus(enabled: boolean) {
+  const [provider, setProvider] = useState<WhatsappProvider | null>(null);
   const [connected, setConnected] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -31,11 +33,13 @@ export function useWhatsappHeaderStatus(enabled: boolean) {
     pending.current = controller;
     setChecking(true);
     try {
-      const response = await fetch("/api/zapi/connection", {
+      const response = await fetch("/api/whatsapp/connection", {
         signal: controller.signal,
         cache: "no-store",
       });
-      const data = response.ok ? await response.json() : null;
+      const data = await response.json();
+      if (!controller.signal.aborted)
+        setProvider(data?.provider === "zapi" || data?.provider === "wuzapi" ? data.provider : null);
       if (!controller.signal.aborted)
         setConnected(
           typeof data?.connected === "boolean" ? data.connected : null
@@ -62,7 +66,7 @@ export function useWhatsappHeaderStatus(enabled: boolean) {
       pending.current = null;
     };
   }, [enabled, refresh]);
-  return { connected, checking, refresh, setConnected };
+  return { provider, connected, checking, refresh, setConnected };
 }
 
 type Status = ReturnType<typeof useWhatsappHeaderStatus>;
@@ -84,6 +88,7 @@ export function WhatsappHeaderStatus({
       : status.checking
       ? "WhatsApp verificando"
       : "WhatsApp não verificado";
+  const providerLabel = status.provider ? WHATSAPP_PROVIDER_LABELS[status.provider] : "Provider não identificado";
   return (
     <>
       <DropdownMenu
@@ -96,8 +101,8 @@ export function WhatsappHeaderStatus({
             type="button"
             variant="outline"
             size="sm"
-            title={label}
-            aria-label={`${label}. Abrir menu rápido do WhatsApp`}
+            title={`${label} · ${providerLabel}`}
+            aria-label={`${label}. ${providerLabel}. Abrir menu rápido do WhatsApp`}
             className={cn(
               "flex h-9 shrink-0 items-center justify-center gap-2 rounded-full px-3 text-xs",
               compact && "h-full min-h-8 w-full min-w-0 px-2 text-xs",
@@ -132,6 +137,9 @@ export function WhatsappHeaderStatus({
           <DropdownMenuLabel className="flex items-center gap-2">
             <MessageCircle size={15} />
             WhatsApp
+            <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {providerLabel}
+            </span>
           </DropdownMenuLabel>
           <p
             className="px-2 pb-2 text-xs text-muted-foreground"
@@ -161,11 +169,17 @@ export function WhatsappHeaderStatus({
           ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
-            <Link to="/admin/zapi/envios">
+            <Link to="/admin/whatsapp/envios">
               <ExternalLink size={14} className="mr-2" />
               Envios e conexão
             </Link>
           </DropdownMenuItem>
+          {canManage ? <DropdownMenuItem asChild>
+            <Link to="/admin/whatsapp/testes">
+              <ExternalLink size={14} className="mr-2" />
+              Testar providers
+            </Link>
+          </DropdownMenuItem> : null}
         </DropdownMenuContent>
       </DropdownMenu>
       <Dialog

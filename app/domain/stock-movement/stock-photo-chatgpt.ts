@@ -18,6 +18,7 @@ export type ParsedVisionPayload = {
     notes: string | null;
   };
   lines: Array<{
+    receiptId?: string | null;
     rowNumber: number;
     movementAt: string | null;
     invoiceNumber: string | null;
@@ -121,7 +122,7 @@ export function formatDateInputValue(value: Date | null): string {
 
 // ─── Parse ────────────────────────────────────────────────────────────────────
 
-export function parseVisionResponse(value: string): ParsedVisionPayload {
+export function parseVisionResponse(value: string, options?: { multipleReceipts?: boolean }): ParsedVisionPayload {
   const jsonPayload = extractJsonPayloadFromText(value);
   if (!jsonPayload) throw new Error("Cole a resposta JSON do ChatGPT.");
 
@@ -132,13 +133,15 @@ export function parseVisionResponse(value: string): ParsedVisionPayload {
       : {};
   const lines = Array.isArray(parsed?.lines) ? parsed.lines : [];
 
+  const fallback = options?.multipleReceipts ? {} : document;
   const normalizedLines = lines
     .map((line: Record<string, unknown>, index: number) => ({
+      receiptId: str(line?.receiptId) || null,
       rowNumber: Number(line?.rowNumber || index + 1),
-      movementAt: str(line?.movementAt || document?.movementAt) || null,
-      invoiceNumber: str(line?.invoiceNumber || document?.invoiceNumber) || null,
-      supplierName: str(line?.supplierName || document?.supplierName) || null,
-      supplierCnpj: str(line?.supplierCnpj || document?.supplierCnpj) || null,
+      movementAt: str(line?.movementAt || fallback?.movementAt) || null,
+      invoiceNumber: str(line?.invoiceNumber || fallback?.invoiceNumber) || null,
+      supplierName: str(line?.supplierName || fallback?.supplierName) || null,
+      supplierCnpj: str(line?.supplierCnpj || fallback?.supplierCnpj) || null,
       ingredientName: str(line?.ingredientName),
       qtyEntry: parseNumeric(line?.qtyEntry),
       unitEntry: normalizeUnit(line?.unitEntry),
@@ -206,7 +209,7 @@ export function buildMultiStockPhotoPrompt(params?: {
   const returnUrl =
     params?.returnUrl || DEFAULT_STOCK_PHOTO_CHATGPT_RETURN_URL;
 
-  return template.replaceAll("{{returnUrl}}", returnUrl);
+  return template.replaceAll("{{returnUrl}}", returnUrl) + "\n\nREGRA PARA MULTIPLOS CUPONS (prevalece sobre exemplos anteriores): cada linha deve incluir receiptId, supplierName, supplierCnpj, invoiceNumber e movementAt do proprio cupom. Use receiptId como cupom-1, cupom-2 etc., mesmo quando nao houver numero fiscal. Fotos de partes do mesmo cupom usam o mesmo receiptId; cupons distintos usam IDs distintos, inclusive do mesmo fornecedor e data. Nao copie dados do primeiro cupom para outros. Datas em YYYY-MM-DD; dados ausentes devem ser null. Todos os cupons serao importados em um unico lote, preservando os dados de cada linha.";
 }
 
 // ─── Group lines by supplier (for multi-supplier flow) ────────────────────────
@@ -242,4 +245,18 @@ export function groupLinesBySupplier(
   }
 
   return Array.from(map.values());
+}
+
+export function groupLinesByReceipt(lines: VisionLine[]): Array<SupplierGroup & { receiptId: string }> {
+  const groups = new Map<string, SupplierGroup & { receiptId: string }>();
+  for (const line of lines) {
+    const receiptId = line.receiptId || JSON.stringify([line.supplierCnpj || line.supplierName, line.invoiceNumber, line.movementAt]);
+    if (!groups.has(receiptId)) groups.set(receiptId, {
+      receiptId, supplierName: line.supplierName || "Fornecedor desconhecido",
+      supplierCnpj: line.supplierCnpj, invoiceNumber: line.invoiceNumber,
+      movementAt: line.movementAt, lines: [],
+    });
+    groups.get(receiptId)!.lines.push(line);
+  }
+  return [...groups.values()];
 }
