@@ -1,3 +1,4 @@
+import { preservesLineDates, resolveBatchImportDate } from "~/domain/stock-movement/stock-import-date-policy";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { redirect } from "@remix-run/node";
 import {
@@ -214,7 +215,7 @@ export const LINE_STATUS_GUIDE = [
   {
     status: "pending_cost_review",
     meaning:
-      "Linha com variacao relevante de custo em relacao ao ultimo valor conhecido.",
+      "Custo acima do último valor conhecido.",
     impact:
       "Bloqueia a importação até o usuário revisar e aprovar manualmente.",
   },
@@ -503,23 +504,28 @@ const toolbarBtnRed =
 
 export function ImportBatchSubmitDialog({
   batchId,
+  batchCreatedAt,
   readyToImport,
   isImportingBatch,
   lines = [],
+  preserveLineDates = false,
   variant = "toolbar",
   buttonClassName,
 }: {
   batchId: string;
+  batchCreatedAt: string | Date;
   readyToImport: number;
   isImportingBatch: boolean;
   lines?: any[];
+  preserveLineDates?: boolean;
   variant?: "toolbar" | "primary";
   buttonClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [selectedDateInputValue, setSelectedDateInputValue] = useState(() =>
-    dateInputValueFromDate(new Date())
+  const suggestedDate = dateInputValueFromDate(
+    firstValidDate(batchCreatedAt) || new Date()
   );
+  const [selectedDateInputValue, setSelectedDateInputValue] = useState(suggestedDate);
   const disabled = readyToImport <= 0 || isImportingBatch;
   const buttonClass = cn(
     variant === "primary"
@@ -590,7 +596,13 @@ export function ImportBatchSubmitDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) setSelectedDateInputValue(suggestedDate);
+        setOpen(nextOpen);
+      }}
+    >
       <DialogTrigger asChild>
         <button type="button" disabled={disabled} className={buttonClass}>
           {isImportingBatch ? (
@@ -607,10 +619,11 @@ export function ImportBatchSubmitDialog({
       </DialogTrigger>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Data do documento</DialogTitle>
+          <DialogTitle>{preserveLineDates ? "Confirmar importação" : "Data do documento"}</DialogTitle>
           <DialogDescription>
-            As movimentações de estoque serão criadas com esta data, não com a
-            data da importação.
+            {preserveLineDates
+              ? "Cada movimento usará a data, o documento e o fornecedor da própria linha."
+              : "A data de criação da importação é sugerida para as movimentações de estoque. Ajuste se a data do documento for diferente."}
           </DialogDescription>
         </DialogHeader>
         {documentNumbers.length > 0 || supplierNames.length > 0 ? (
@@ -619,7 +632,13 @@ export function ImportBatchSubmitDialog({
             <ClickableTextList label="Fornecedor" values={supplierNames} />
           </div>
         ) : null}
-        <div className="flex items-center gap-3">
+        <div className="space-y-1">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Criação da importação
+          </div>
+          <div className="text-sm text-slate-700">{formatDate(batchCreatedAt)}</div>
+        </div>
+        {!preserveLineDates && <div className="flex items-center gap-3">
           <Label
             htmlFor={`batch-movement-date-${batchId}`}
             className="shrink-0"
@@ -634,7 +653,7 @@ export function ImportBatchSubmitDialog({
             className="flex-1"
             required
           />
-        </div>
+        </div>}
         <Form
           method="post"
           action={`/admin/import-stock-movements/${batchId}`}
@@ -646,7 +665,7 @@ export function ImportBatchSubmitDialog({
           <input
             type="hidden"
             name="movementDate"
-            value={selectedDateInputValue}
+            value={preserveLineDates ? "" : selectedDateInputValue}
           />
           <Button
             type="submit"
@@ -1769,8 +1788,8 @@ export function ItemSystemMapperCell({
         <div className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-800" />
           <span className="flex-1 text-[11px] font-medium text-amber-800">
-            Custo acima do histórico. Edite a linha e use Salvar e aprovar para
-            liberar a importação.
+            Custo acima do último registrado. Confira a
+            linha e use Salvar e aprovar para liberar a importação.
           </span>
         </div>
       )}
@@ -2241,7 +2260,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
     const db = itemPrismaEntity.client as any;
     const currentBatch = await db.stockMovementImportBatch.findUnique({
       where: { id: batchId },
-      select: { id: true, importStatus: true },
+      select: { id: true, importStatus: true, sourceType: true, worksheetName: true },
     });
     if (!currentBatch) return badRequest("Lote não encontrado");
     const isBatchImporting =
@@ -2568,11 +2587,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
       const movementDate = parseDateInputAsLocalNoon(
         str(formData.get("movementDate"))
       );
-      if (!movementDate) return badRequest("Informe a data do documento");
+      const importDate = resolveBatchImportDate(currentBatch, movementDate);
       await startStockMovementImportBatch({
         batchId,
         actor,
-        movementAt: movementDate,
+        movementAt: importDate,
       });
       return redirect(
         redirectToCurrentPath(
@@ -2967,6 +2986,8 @@ export default function AdminImportStockMovementsBatchDetailRoute() {
             <div className="flex items-stretch overflow-hidden rounded-lg border border-slate-200">
               <ImportBatchSubmitDialog
                 batchId={selectedBatch.id}
+                batchCreatedAt={selectedBatch.createdAt}
+                preserveLineDates={preservesLineDates(selectedBatch)}
                 readyToImport={summary.readyToImport}
                 isImportingBatch={isImportingBatch}
                 lines={lines}

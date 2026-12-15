@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { MULTI_RECEIPT_WORKSHEET } from "~/domain/stock-movement/stock-import-date-policy";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { Form, useActionData, useFetcher, useLoaderData } from "@remix-run/react";
 import { useEffect, useState } from "react";
@@ -18,7 +20,7 @@ import {
 import {
   buildMultiStockPhotoPrompt,
   formatDateInputValue,
-  groupLinesBySupplier,
+  groupLinesByReceipt,
   parseFlexibleDate,
   parseVisionResponse,
   str,
@@ -89,26 +91,26 @@ export async function action({ request }: ActionFunctionArgs) {
 
     if (!chatGptResponse) return badRequest("Cole a resposta do ChatGPT.");
 
-    const parsed = parseVisionResponse(chatGptResponse);
+    const parsed = parseVisionResponse(chatGptResponse, { multipleReceipts: true });
     const resolvedLines = parsed.lines.map((line) => ({
       ...line,
-      movementAt: manualMovementAt
-        ? manualMovementAt.toISOString()
-        : line.movementAt || parsed.document.movementAt || null,
+      movementAt: line.movementAt || manualMovementAt?.toISOString() || null,
     }));
 
-    const groups = groupLinesBySupplier(resolvedLines, parsed.document);
+    const groups = groupLinesByReceipt(resolvedLines);
 
     if (actionName === "stock-photo-preview") {
       const groupsPreview = groups.map((group) => ({
+        receiptId: group.receiptId,
         supplierName: group.supplierName,
         supplierCnpj: group.supplierCnpj,
         invoiceNumber: group.invoiceNumber,
         movementAt: group.movementAt
-          ? formatDateInputValue(parseFlexibleDate(group.movementAt) || (manualMovementAt ?? null))
+          ? formatDateInputValue(parseFlexibleDate(group.movementAt))
           : manualMovementAt
             ? formatDateInputValue(manualMovementAt)
             : null,
+        missingDateCount: group.lines.filter((line) => !parseFlexibleDate(line.movementAt)).length,
         lineCount: group.lines.length,
         missingCostCount: group.lines.filter((l) => !(Number(l.costAmount) > 0)).length,
         previewLines: group.lines.slice(0, 4),
@@ -125,51 +127,31 @@ export async function action({ request }: ActionFunctionArgs) {
       const user = await authenticator.isAuthenticated(request);
       const actor = (user as any)?.email || (user as any)?.displayName || (user as any)?.name || null;
 
-      const batches = await Promise.all(
-        groups.map(async (group) => {
-          const groupMovementAt =
-            manualMovementAt ||
-            parseFlexibleDate(group.movementAt) ||
-            parseFlexibleDate(parsed.document.movementAt);
-          const batchLabelDate =
-            groupMovementAt?.toLocaleDateString("pt-BR") || new Date().toLocaleDateString("pt-BR");
-
-          const result = await createStockMovementImportBatchFromVisionPayload({
-            batchName: `Cupom fiscal ${group.supplierName} ${batchLabelDate}`,
-            uploadedBy: actor,
-            originalFileName: "chatgpt-multi-photo-import.json",
-            worksheetName: "chatgpt-vision-multi",
-            notes: parsed.document.notes || "Lote criado no mobile a partir de múltiplos cupons analisados pelo ChatGPT.",
-            movementAt: groupMovementAt,
-            invoiceNumber: group.invoiceNumber,
-            supplierName: group.supplierName,
-            supplierCnpj: group.supplierCnpj,
-            lines: group.lines.map((line) => ({
-              rowNumber: line.rowNumber,
-              movementAt: manualMovementAt || parseFlexibleDate(line.movementAt),
-              invoiceNumber: line.invoiceNumber,
-              supplierName: line.supplierName,
-              supplierCnpj: line.supplierCnpj,
-              ingredientName: line.ingredientName,
-              qtyEntry: line.qtyEntry,
-              unitEntry: line.unitEntry,
-              qtyConsumption: line.qtyConsumption,
-              unitConsumption: line.unitConsumption,
-              movementUnit: line.movementUnit,
-              costAmount: line.costAmount,
-              costTotalAmount: line.costTotalAmount,
-              observation: line.observation,
-              rawData: { source: "chatgpt-vision-multi", line, document: parsed.document },
-            })),
-          });
-
-          return {
-            batchId: result.batchId,
-            supplierName: group.supplierName,
-            lineCount: group.lines.length,
-          };
-        }),
-      );
+      if (resolvedLines.some((line) => !parseFlexibleDate(line.movementAt))) {
+        return badRequest("Informe as datas ausentes antes de criar o lote.");
+      }
+      const invoiceByLine = new Map(groups.flatMap((group) => {
+        const invoice = group.invoiceNumber || `FOTO-${createHash("sha256").update(JSON.stringify({
+          supplier: group.supplierCnpj || group.supplierName,
+          lines: group.lines.map(({ receiptId, rowNumber, ...line }) => line),
+        })).digest("hex").slice(0, 16).toUpperCase()}`;
+        return group.lines.map((line) => [line, invoice] as const);
+      }));
+      const result = await createStockMovementImportBatchFromVisionPayload({
+        batchName: `Cupons fiscais ${new Date().toLocaleDateString("pt-BR")}`,
+        uploadedBy: actor,
+        originalFileName: "chatgpt-multi-photo-import.json",
+        worksheetName: MULTI_RECEIPT_WORKSHEET,
+        notes: parsed.document.notes || "Múltiplos cupons com datas individuais por linha.",
+        lines: resolvedLines.map((line, index) => ({
+          ...line,
+          rowNumber: index + 1,
+          invoiceNumber: line.invoiceNumber || invoiceByLine.get(line),
+          movementAt: parseFlexibleDate(line.movementAt),
+          rawData: { source: "chatgpt-vision-multi", line },
+        })),
+      });
+      const batches = [{ batchId: result.batchId, supplierName: "Cupons fiscais", lineCount: resolvedLines.length }];
 
       return ok({ batches });
     }
@@ -204,8 +186,8 @@ export default function AdminMobileEntradaEstoqueFotoMultiplaPage() {
 
   useEffect(() => {
     if (previewFetcher.state === "idle" && previewFetcher.data?.status === 200) {
-      setLastPreviewedSignature(currentPreviewSignature);
-      const missingDate = previewFetcher.data?.payload?.groups?.some((g: any) => !g.movementAt);
+
+      const missingDate = previewFetcher.data?.payload?.groups?.some((g: any) => g.missingDateCount > 0);
       if (missingDate) setDateOpen(true);
     }
   }, [currentPreviewSignature, previewFetcher.state, previewFetcher.data]);
@@ -217,12 +199,12 @@ export default function AdminMobileEntradaEstoqueFotoMultiplaPage() {
     lineCount: number;
   }> | undefined;
 
-  const missingDateFromChatGpt = previewPayload?.groups?.some((g: any) => !g.movementAt);
+  const missingDateFromChatGpt = previewPayload?.groups?.some((g: any) => g.missingDateCount > 0);
   const hasUpToDatePreview =
     Boolean(chatGptResponse.trim()) &&
     lastPreviewedSignature === currentPreviewSignature &&
     previewFetcher.data?.status === 200 &&
-    (!missingDateFromChatGpt || Boolean(manualMovementAt));
+    !missingDateFromChatGpt;
 
   const validationStatus =
     previewFetcher.state !== "idle"
@@ -238,6 +220,7 @@ export default function AdminMobileEntradaEstoqueFotoMultiplaPage() {
     formData.set("_action", "stock-photo-preview");
     formData.set("chatGptResponse", chatGptResponse);
     formData.set("manualMovementAt", manualMovementAt);
+    setLastPreviewedSignature(currentPreviewSignature);
     previewFetcher.submit(formData, { method: "post" });
   };
 
@@ -255,7 +238,7 @@ export default function AdminMobileEntradaEstoqueFotoMultiplaPage() {
     <div className="space-y-4">
       <div className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
         Anexe quantos cupons quiser no ChatGPT. O sistema lê o fornecedor impresso em cada cupom
-        e cria um lote separado por fornecedor automaticamente.
+        e cria um único lote, preservando data, documento e fornecedor de cada linha.
       </div>
 
       <div className="border-t border-slate-200 pt-4">
@@ -328,29 +311,31 @@ export default function AdminMobileEntradaEstoqueFotoMultiplaPage() {
           onClick={() => setDateOpen((v) => !v)}
           className="flex h-8 flex-shrink-0 items-center gap-1 rounded-xl bg-slate-50 px-3 text-sm text-slate-900"
         >
-          {dateOpen ? "Ocultar data" : "Data movimento"}
+          {dateOpen ? "Ocultar data" : "Data ausente"}
           <ChevronRight className={`h-4 w-4 transition-transform duration-200 ${dateOpen ? "rotate-90" : ""}`} />
         </button>
       </div>
 
       <Form method="post" className="space-y-3">
         <input type="hidden" name="_action" value="stock-photo-import" />
+        <input type="hidden" name="manualMovementAt" value={manualMovementAt} />
         <div className="space-y-2">
           {dateOpen && (
             <div className="space-y-1.5">
               {missingDateFromChatGpt && !manualMovementAt && (
                 <p className="flex items-center gap-1.5 text-sm font-medium text-amber-600">
                   <AlertCircle className="h-4 w-4 shrink-0" />
-                  ChatGPT não identificou a data. Informe a data do movimento.
+                  Há cupons sem data. Informe uma data apenas para os que estão sem data.
                 </p>
               )}
+              <p className="text-xs text-slate-500">Preenche apenas datas ausentes; as datas reconhecidas são preservadas.</p>
               <div className="flex items-center gap-3">
                 <label htmlFor="manualMovementAtMulti" className="text-sm font-medium text-slate-700 whitespace-nowrap w-28 shrink-0">
-                  Data movimento
+                  Data ausente
                 </label>
                 <Input
                   id="manualMovementAtMulti"
-                  name="manualMovementAt"
+
                   type="date"
                   value={manualMovementAt}
                   onChange={(e) => setManualMovementAt(e.currentTarget.value)}
@@ -405,19 +390,19 @@ export default function AdminMobileEntradaEstoqueFotoMultiplaPage() {
             </span>
           </Button>
           <Button type="submit" disabled={!hasUpToDatePreview} className="h-10 flex-1">
-            Criar lotes
+            Criar lote
           </Button>
         </div>
       </Form>
 
-      {/* Preview agrupado por fornecedor */}
+      {/* Prévia por cupom */}
       {previewPayload ? (
         <div className="space-y-2">
           <div className="text-sm text-slate-500">
-            {previewPayload.totalLines || 0} linha(s) em {previewPayload.groupCount || 0} fornecedor(es)
+            {previewPayload.totalLines || 0} linha(s) em {previewPayload.groupCount || 0} cupom(ns)
           </div>
           {previewPayload.groups?.map((group: any) => (
-            <Collapsible key={group.supplierName} className="rounded-md bg-slate-50 px-3 py-2">
+            <Collapsible key={group.receiptId} className="rounded-md bg-slate-50 px-3 py-2">
               <CollapsibleTrigger asChild>
                 <button type="button" className="flex w-full items-center justify-between gap-3 text-left">
                   <div>

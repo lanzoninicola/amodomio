@@ -1,2 +1,0 @@
-# Scheduler
-Stay within apps/scheduler. Independent package and deployment, no root imports. Use English US identifiers and Portuguese UI. Keep one replica, SQLite, HTTP only, no shell execution. Preserve persisted schema and encryption key compatibility. Never log secrets. Before changes run typecheck, tests, build and Docker smoke test if available. No push/deploy without explicit authorization.

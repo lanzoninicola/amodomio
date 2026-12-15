@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { ReconnectionResult } from "~/domain/z-api/reconnection.server";
 
-const ACTION_URL = "/admin/zapi/envios";
+const ACTION_URL = "/admin/whatsapp/envios";
 
 export function ZapiReconnectionControls({
   initialIntent,
@@ -140,7 +140,7 @@ export function ZapiReconnectionControls({
           ) : (
             <img
               src={qr.qrCode}
-              alt="QR Code para conectar o WhatsApp à Z-API"
+              alt="QR Code para conectar o WhatsApp"
               width={256}
               height={256}
               className="max-w-full rounded bg-white p-2"

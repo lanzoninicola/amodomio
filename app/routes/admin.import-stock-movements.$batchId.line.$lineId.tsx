@@ -1,3 +1,4 @@
+import { isCostIncrease } from "~/domain/stock-movement/cost-review";
 import { Link, useFetcher, useOutletContext, useParams, useRevalidator, useSearchParams } from '@remix-run/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TwoLevelLineRow } from '~/components/admin/import-stock-two-level-row';
@@ -23,7 +24,6 @@ import {
   supplierReconciliationLabel,
 } from './admin.import-stock-movements.$batchId';
 
-const COST_DISCREPANCY_THRESHOLD = 0.3;
 const ITEM_CLASSIFICATIONS = [
   'insumo',
   'semi_acabado',
@@ -101,8 +101,7 @@ function hasCostDiscrepancy(
   const hint = itemCostHints[mappedItemId];
   if (!hint?.lastCostPerUnit || hint.lastCostPerUnit <= 0) return false;
   if (!Number.isFinite(Number(convertedCostAmount)) || Number(convertedCostAmount) <= 0) return false;
-  const discrepancy = Math.abs(Number(convertedCostAmount) - hint.lastCostPerUnit) / hint.lastCostPerUnit;
-  return discrepancy > COST_DISCREPANCY_THRESHOLD;
+  return isCostIncrease(convertedCostAmount, hint.lastCostPerUnit);
 }
 
 function sameNumberish(a: unknown, b: unknown, epsilon = 1e-9) {
@@ -280,7 +279,7 @@ function resolvePreview(args: {
       })
     ) {
       status = 'pending_cost_review';
-      statusMessage = 'Linha com variacao relevante de custo. Revise e aprove antes de importar.';
+      statusMessage = 'Custo acima do último registrado. Revise e aprove antes de importar.';
     } else {
       status = 'ready';
       statusMessage = null;

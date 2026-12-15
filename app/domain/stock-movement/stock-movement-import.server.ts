@@ -1,3 +1,5 @@
+import { preservesLineDates } from "./stock-import-date-policy";
+import { isCostIncrease } from "./cost-review";
 import { createHash, randomUUID } from "node:crypto";
 import * as XLSX from "xlsx";
 import {
@@ -21,7 +23,6 @@ const SOURCE_TYPE_API = "rest_api";
 const ALIAS_SOURCE_TYPE = "entrada_nf"; // compartilhado entre todos os tipos de importação
 const COST_REFERENCE_TYPE_LINE = "stock-movement-import-line";
 const COST_REFERENCE_TYPE_MOVEMENT = "stock-movement";
-const COST_DISCREPANCY_THRESHOLD = 0.3;
 
 const UNIT_ALIASES: Record<string, string> = {
   UNIDADE: "UN",
@@ -956,9 +957,7 @@ function resolveReadyStatusWithCostReview(params: {
     };
   }
 
-  const discrepancy =
-    Math.abs(convertedCostAmount - lastCostPerUnit) / lastCostPerUnit;
-  if (discrepancy <= COST_DISCREPANCY_THRESHOLD) {
+  if (!isCostIncrease(convertedCostAmount, lastCostPerUnit)) {
     return {
       status: "ready",
       errorCode: null,
@@ -984,7 +983,7 @@ function resolveReadyStatusWithCostReview(params: {
     status: "pending_cost_review",
     errorCode: "cost_review_required",
     errorMessage:
-      "Linha com variacao relevante de custo. Revise e aprove antes de importar.",
+      "Custo acima do último registrado. Revise e aprove antes de importar.",
   };
 }
 
@@ -2468,18 +2467,23 @@ export async function refreshStockMovementImportBatchMappings(batchId: string) {
   )
     return 0;
 
-  const pendingUnmappedLines = await db.stockMovementImportBatchLine.count({
+  const pendingLinesToRecompute = await db.stockMovementImportBatchLine.count({
     where: {
       batchId: normalizedBatchId,
       appliedAt: null,
-      mappedItemId: null,
-      status: { in: ["draft", "pending_mapping", "invalid", "error"] },
+      OR: [
+        {
+          mappedItemId: null,
+          status: { in: ["draft", "pending_mapping", "invalid", "error"] },
+        },
+        { status: "pending_cost_review" },
+      ],
     },
   });
 
-  if (pendingUnmappedLines <= 0) return 0;
+  if (pendingLinesToRecompute <= 0) return 0;
   await recomputeBatchLines(normalizedBatchId);
-  return pendingUnmappedLines;
+  return pendingLinesToRecompute;
 }
 
 export async function setBatchLineManualConversion(params: {
@@ -3639,9 +3643,13 @@ export async function startStockMovementImportBatch(params: {
   let readyLines = await getBatchReadyLines(params.batchId);
   const startedAt = new Date();
   const movementAt =
-    params.movementAt && !Number.isNaN(params.movementAt.getTime())
+    !preservesLineDates(batch) && params.movementAt && !Number.isNaN(params.movementAt.getTime())
       ? params.movementAt
       : null;
+
+  if (preservesLineDates(batch) && readyLines.some((line: any) => !line.movementAt || Number.isNaN(new Date(line.movementAt).getTime()))) {
+    throw new Error("Informe a data de cada linha antes de importar.");
+  }
 
   if (readyLines.length <= 0) {
     await db.stockMovementImportBatch.update({

@@ -1,3 +1,7 @@
+import {
+  isSocialChannel,
+  SOCIAL_LABELS,
+} from "~/domain/social-publication/social-publication.shared";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { json } from "@remix-run/node";
 import { Form, Link, useFetcher, useLoaderData } from "@remix-run/react";
@@ -252,8 +256,7 @@ export async function action({ request }: ActionFunctionArgs) {
         targetId: target.id,
         operation: "publish",
         source: "manual",
-        execute: () =>
-          publishInstagramStoryGroup(source, { source: "manual" }),
+        execute: () => publishInstagramStoryGroup(source, { source: "manual" }),
         externalId: (value) =>
           value.publications.at(-1)?.publication.lastInstagramMediaId,
         response: (value) => ({
@@ -348,15 +351,20 @@ function PostStatusBadge({
 }
 
 const CHANNEL_TTL_HOURS: Record<string, number | null> = {
+  "instagram-feed": null,
+  tiktok: null,
+  "google-business": null,
+  "youtube-shorts": null,
   [CONTENT_POST_CHANNELS.CARDAPIO_FEATURED]: null,
   [CONTENT_POST_CHANNELS.WHATSAPP_STATUS]: 24,
   [CONTENT_POST_CHANNELS.INSTAGRAM_STORY]: 24,
 };
 
 const CHANNEL_LABELS: Record<string, string> = {
+  ...SOCIAL_LABELS,
   [CONTENT_POST_CHANNELS.CARDAPIO_FEATURED]: "Cardápio",
   [CONTENT_POST_CHANNELS.WHATSAPP_STATUS]: "WhatsApp",
-  [CONTENT_POST_CHANNELS.INSTAGRAM_STORY]: "Instagram",
+  [CONTENT_POST_CHANNELS.INSTAGRAM_STORY]: "Instagram Stories",
 };
 
 const ALL_CHANNELS = [
@@ -369,7 +377,10 @@ const TARGET_STATUS_LABELS: Record<string, string> = {
   draft: "Rascunho",
   needs_sync: "Aguardando publicação",
   active: "Publicado",
-  removal_pending: "Removendo",
+  processing: "Processando",
+  publishing: "Enviando",
+  unknown: "Conferir envio",
+  removal_pending: "Remoção pendente",
   removed: "Removido",
   failed: "Falhou",
 };
@@ -622,6 +633,16 @@ function ChannelActions({
   target: TargetInfo;
   postId: string;
 }) {
+  if (isSocialChannel(target.channel) && target.channel !== "whatsapp-status")
+    return (
+      <Link
+        to={`${postId}/distribuir`}
+        onClick={(event) => event.stopPropagation()}
+        className="text-xs underline"
+      >
+        Ver canal
+      </Link>
+    );
   const canPublishDirect = Boolean(target.canPublishDirect);
   const canUnpublish = Boolean(target.canUnpublish);
 
@@ -670,7 +691,15 @@ function ChannelList({
   const byChannel = new Map(targets.map((t) => [t.channel, t]));
   return (
     <div className="grid gap-2">
-      {ALL_CHANNELS.map((ch) => {
+      {[
+        ...ALL_CHANNELS,
+        ...targets
+          .map((target) => target.channel)
+          .filter(
+            (channel) =>
+              !ALL_CHANNELS.includes(channel as (typeof ALL_CHANNELS)[number])
+          ),
+      ].map((ch) => {
         const t = byChannel.get(ch);
         const label = CHANNEL_LABELS[ch] ?? ch;
         return (

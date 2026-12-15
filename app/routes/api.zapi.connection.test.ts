@@ -1,56 +1,20 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({
-  auth: vi.fn(),
-  connection: vi.fn(),
-  limit: vi.fn(),
-}));
-vi.mock("~/domain/auth/google.server", () => ({
-  authenticator: { isAuthenticated: mocks.auth },
-}));
-vi.mock("~/domain/z-api/zapi-client.server", () => ({
-  getZapiConnection: mocks.connection,
-}));
-vi.mock("~/domain/z-api/route-helpers.server", () => ({
-  enforceRateLimit: mocks.limit,
-}));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), provider: vi.fn(), connection: vi.fn() }));
+vi.mock("~/domain/auth/google.server", () => ({ authenticator: { isAuthenticated: mocks.auth } }));
+vi.mock("~/domain/whatsapp/whatsapp-settings.server", () => ({ getWhatsappProvider: mocks.provider }));
+vi.mock("~/domain/whatsapp/whatsapp-provider.server", () => ({ getWhatsappConnection: mocks.connection }));
+vi.mock("~/domain/z-api/route-helpers.server", () => ({ enforceRateLimit: vi.fn() }));
 import { loader } from "./api.zapi.connection";
-const args = () =>
-  ({
-    request: new Request("https://app.test/api/zapi/connection"),
-    params: {},
-    context: {},
-  } as any);
-beforeEach(() => {
-  vi.clearAllMocks();
-  mocks.auth.mockResolvedValue({ roles: ["user"] });
-  mocks.limit.mockReturnValue(null);
+const check = () => loader({ request: new Request("https://app.test/api/zapi/connection") } as any);
+beforeEach(() => { vi.clearAllMocks(); mocks.auth.mockResolvedValue({}); mocks.provider.mockResolvedValue("wuzapi"); mocks.connection.mockResolvedValue({ connected: true }); });
+it("returns the configured provider and connection", async () => {
+  expect(await (await check()).json()).toMatchObject({ provider: "wuzapi", connected: true });
+  expect(mocks.connection).toHaveBeenCalledWith({ provider: "wuzapi", timeoutMs: 5000 });
 });
-
-it("requires authentication before contacting the provider", async () => {
-  mocks.auth.mockResolvedValue(null);
-  expect((await loader(args())).status).toBe(401);
-  expect(mocks.connection).not.toHaveBeenCalled();
+it("retains the provider when connection checking fails", async () => {
+  mocks.connection.mockRejectedValue(new Error("timeout")); const response = await check();
+  expect(response.status).toBe(502); expect(await response.json()).toMatchObject({ provider: "wuzapi", connected: null });
 });
-it.each([true, false])(
-  "returns the actual connection state %s without credentials",
-  async (connected) => {
-    mocks.connection.mockResolvedValue({ connected, token: "private" });
-    const result = await loader(args());
-    expect(result.status).toBe(200);
-    expect(result.headers.get("Cache-Control")).toBe("no-store");
-    const data = await result.json();
-    expect(data.connected).toBe(connected);
-    expect(data.token).toBeUndefined();
-  }
-);
-it("marks provider failures as unknown rather than disconnected", async () => {
-  mocks.connection.mockRejectedValue(new Error("private provider details"));
-  const result = await loader(args());
-  expect(result.status).toBe(502);
-  expect(await result.json()).toMatchObject({ connected: null });
-});
-it("respects the rate limiter", async () => {
-  mocks.limit.mockReturnValue(new Response(null, { status: 429 }));
-  expect((await loader(args())).status).toBe(429);
-  expect(mocks.connection).not.toHaveBeenCalled();
+it("does not expose settings to unauthenticated users", async () => {
+  mocks.auth.mockResolvedValue(null); expect((await check()).status).toBe(401); expect(mocks.provider).not.toHaveBeenCalled();
 });

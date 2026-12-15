@@ -214,7 +214,7 @@ export default function KdsAtendimento() {
   };
 
   return (
-    <SuitableIntegrationProvider>
+    <SuitableIntegrationProvider selectedDay={selectedDateFromUrl}>
     <div className="mb-12">
       <Suspense fallback={<div>Carregando dias...</div>}>
         <Await resolve={data.days}>

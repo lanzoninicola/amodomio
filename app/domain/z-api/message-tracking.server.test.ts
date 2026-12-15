@@ -174,3 +174,15 @@ describe("durable message reconciliation", () => {
     expect(await getTrackedMessage("missing")).toBeNull();
   });
 });
+
+it("isolates provider IDs and reconciles early WuzAPI receipts without changing Z-API sends", async () => {
+  const zapiId = await beginTrackedMessage(crmInput.phone);
+  await finishTrackedMessage(zapiId, "accepted", { messageId: "shared-id" });
+  await recordMessageConfirmation({ ids: ["shared-id"], status: "read", error: null, instanceId: "provider:wuzapi" });
+  const wuzapiId = await beginTrackedMessage(crmInput.phone, "Oi", "provider:wuzapi");
+  await finishTrackedMessage(wuzapiId, "sent", { messageId: "shared-id" });
+  await expect(getTrackedMessage(zapiId)).resolves.toMatchObject({ status: "accepted", confirmed: false });
+  await expect(getTrackedMessage(wuzapiId)).resolves.toMatchObject({ status: "read", confirmed: true });
+  await recordMessageConfirmation({ ids: ["shared-id"], status: "delivered", error: null, instanceId: "provider:wuzapi" });
+  await expect(getTrackedMessage(wuzapiId)).resolves.toMatchObject({ status: "read" });
+});

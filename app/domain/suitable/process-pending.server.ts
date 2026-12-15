@@ -5,10 +5,10 @@ import { getSuitableSettings } from "./suitable-settings.server";
 import { suitableDiagnosticExcerpt } from "./suitable-client.server";
 
 /** Recuperação automática enquanto o KDS estiver aberto, com limite por ciclo. */
-export async function processSuitablePendingOrders() {
+export async function processSuitablePendingOrders(createdAt?: { gte: Date; lt: Date }) {
   if ((await getSuitableSettings()).paused) return;
   const rows = await prisma.suitableOrderInbox.findMany({
-    where: { status: "pending", updatedAt: { lte: new Date(Date.now() - 30_000) } },
+    where: { ...(createdAt ? { createdAt } : {}), status: "pending", updatedAt: { lte: new Date(Date.now() - 30_000) } },
     orderBy: { updatedAt: "asc" }, take: 3,
   });
   for (const row of rows) {

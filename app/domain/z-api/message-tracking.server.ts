@@ -1,3 +1,4 @@
+import type { WhatsappProvider } from "~/domain/whatsapp/whatsapp-provider";
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { env } from "@config/env";
@@ -121,7 +122,8 @@ async function reconcile(
 
 export async function beginTrackedMessage(
   phone?: string,
-  requestText?: string
+  requestText?: string,
+  instanceId: string = String(env.zapiInstanceId)
 ) {
   const id = randomUUID();
   await prisma.wppEvent.create({
@@ -131,7 +133,7 @@ export async function beginTrackedMessage(
       direction: "outbound",
       type: OUTBOUND,
       payload: {
-        instanceId: env.zapiInstanceId,
+        instanceId,
         providerIds: [],
         status: "unknown",
         error: null,
@@ -145,7 +147,8 @@ export async function beginTrackedMessage(
 export async function isTrackedOutboundEcho(
   phone: string,
   messageId?: string,
-  messageText?: string
+  messageText?: string,
+  instanceId: string = String(env.zapiInstanceId)
 ) {
   const matches: Prisma.WppEventWhereInput[] = [];
   if (messageId)
@@ -172,7 +175,7 @@ export async function isTrackedOutboundEcho(
       where: {
         type: OUTBOUND,
         AND: [
-          { payload: { path: ["instanceId"], equals: env.zapiInstanceId } },
+          { payload: { path: ["instanceId"], equals: instanceId } },
           { OR: matches },
         ],
       },
@@ -218,12 +221,14 @@ export async function recordMessageConfirmation(input: {
   ids: string[];
   status: MessageStatus;
   error: string | null;
+  instanceId?: string;
 }) {
+  const instanceId = input.instanceId ?? env.zapiInstanceId;
   return locked(async (tx) => {
     const key = createHash("sha256")
       .update(
         JSON.stringify([
-          env.zapiInstanceId,
+          instanceId,
           [...input.ids].sort(),
           input.status,
           input.error,
@@ -238,7 +243,7 @@ export async function recordMessageConfirmation(input: {
         direction: "outbound",
         type: CALLBACK,
         payload: {
-          instanceId: env.zapiInstanceId,
+          instanceId,
           providerIds: input.ids,
           status: input.status,
           error: input.error,
@@ -249,7 +254,7 @@ export async function recordMessageConfirmation(input: {
       where: {
         type: OUTBOUND,
         AND: [
-          { payload: { path: ["instanceId"], equals: env.zapiInstanceId } },
+          { payload: { path: ["instanceId"], equals: instanceId } },
           {
             OR: input.ids.map((id) => ({
               payload: { path: ["providerIds"], array_contains: [id] },
@@ -267,7 +272,7 @@ export async function getTrackedMessage(id: string) {
   const record = await prisma.wppEvent.findUnique({ where: { id } });
   if (!record || record.type !== OUTBOUND) return null;
   const data = record.payload as unknown as TrackingData;
-  if (data.instanceId !== env.zapiInstanceId) return null;
+  if (data.instanceId !== env.zapiInstanceId && data.instanceId !== "provider:wuzapi") return null;
   return {
     trackingId: id,
     status: data.status,
@@ -281,11 +286,11 @@ export async function getTrackedMessage(id: string) {
   };
 }
 
-export async function listTrackedMessages() {
+export async function listTrackedMessages(provider?: WhatsappProvider) {
   const records = await prisma.wppEvent.findMany({
     where: {
       type: OUTBOUND,
-      payload: { path: ["instanceId"], equals: env.zapiInstanceId },
+      OR: (provider ? [provider === "wuzapi" ? "provider:wuzapi" : env.zapiInstanceId] : [env.zapiInstanceId, "provider:wuzapi"]).map((instanceId) => ({ payload: { path: ["instanceId"], equals: instanceId } })),
     },
     orderBy: { createdAt: "desc" },
     take: 30,

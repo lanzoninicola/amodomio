@@ -1,3 +1,5 @@
+import { ensureSocialSettings } from "~/domain/social-publication/social-settings.server";
+import { ensureWhatsappProviderSetting, parseWhatsappProvider } from "~/domain/whatsapp/whatsapp-settings.server";
 import { ensureKdsWhatsappSetting } from "~/domain/kds/whatsapp-settings.server";
 import type {
   ActionFunctionArgs,
@@ -485,7 +487,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
   await ensureBioSettings();
   await ensureServerPresetsSetting();
   await ensureKdsWhatsappSetting();
+  await ensureWhatsappProviderSetting();
   await ensureLabelingSettings();
+  await ensureSocialSettings();
 
   const settings = await prismaClient.setting.findMany({
     where,
@@ -526,6 +530,10 @@ export async function action({ request }: ActionFunctionArgs) {
         if (!name) fieldError.name = "Obrigatorio";
         if (!type) fieldError.type = "Obrigatorio";
         validateServerPresetsSetting(context, name, type, value, fieldError);
+        if (context === "whatsapp" && name === "provider") {
+          if (type !== "string") fieldError.type = "Use o tipo string para o provider WhatsApp.";
+          try { parseWhatsappProvider(value); } catch { fieldError.value = "Use zapi ou wuzapi."; }
+        }
 
         if (Object.keys(fieldError).length) {
           return json({ fieldError }, { status: 400 });
@@ -575,6 +583,10 @@ export async function action({ request }: ActionFunctionArgs) {
         if (!name) fieldError.name = "Obrigatorio";
         if (!type) fieldError.type = "Obrigatorio";
         validateServerPresetsSetting(context, name, type, value, fieldError);
+        if (context === "whatsapp" && name === "provider") {
+          if (type !== "string") fieldError.type = "Use o tipo string para o provider WhatsApp.";
+          try { parseWhatsappProvider(value); } catch { fieldError.value = "Use zapi ou wuzapi."; }
+        }
 
         if (Object.keys(fieldError).length) {
           return json({ fieldError }, { status: 400 });

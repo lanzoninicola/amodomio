@@ -527,8 +527,21 @@ export async function setContentPostStatus(id: string, statusValue: unknown) {
 
   if (status === CONTENT_POST_STATUSES.ACTIVE) {
     for (const target of existing.Targets) {
+      const permanent = [
+        "instagram-feed",
+        "tiktok",
+        "google-business",
+        "youtube-shorts",
+      ].includes(target.channel);
       const targetStatus =
-        target.channel === CONTENT_POST_CHANNELS.CARDAPIO_FEATURED
+        permanent && target.lastPublishedAt
+          ? "active"
+          : permanent &&
+            ["publishing", "processing", "unknown", "removal_pending"].includes(
+              target.status
+            )
+          ? "unknown"
+          : target.channel === CONTENT_POST_CHANNELS.CARDAPIO_FEATURED
           ? target.status === "active" && target.lastPublishedAt
             ? "active"
             : "needs_sync"
@@ -564,10 +577,19 @@ async function requestContentTargetRemoval(targetId: string) {
 
   const now = new Date();
   const lastPublishedAt = target.lastPublishedAt?.getTime() || 0;
+  const permanent = [
+    "instagram-feed",
+    "tiktok",
+    "google-business",
+    "youtube-shorts",
+  ].includes(target.channel);
   const stillExternallyVisible =
     target.channel !== CONTENT_POST_CHANNELS.CARDAPIO_FEATURED &&
-    lastPublishedAt > 0 &&
-    now.getTime() - lastPublishedAt < EXTERNAL_TTL_MS;
+    (permanent
+      ? lastPublishedAt > 0 ||
+        ["publishing", "processing", "unknown"].includes(target.status)
+      : lastPublishedAt > 0 &&
+        now.getTime() - lastPublishedAt < EXTERNAL_TTL_MS);
 
   await prismaClient.$transaction(async (tx) => {
     await tx.contentPublicationTarget.update({
@@ -584,14 +606,19 @@ async function requestContentTargetRemoval(targetId: string) {
         targetId: target.id,
         operation: "remove",
         source: "content-post-lifecycle",
-        status: stillExternallyVisible ? "pending_expiration" : "success",
+        status: stillExternallyVisible
+          ? permanent
+            ? "manual_removal_required"
+            : "pending_expiration"
+          : "success",
         startedAt: now,
         finishedAt: now,
         durationMs: 0,
         response: stillExternallyVisible
           ? {
-              reason:
-                "A plataforma não oferece remoção confiável; aguardando expiração de 24 horas.",
+              reason: permanent
+                ? "Post permanente: remova na própria plataforma."
+                : "A plataforma não oferece remoção confiável; aguardando expiração de 24 horas.",
             }
           : undefined,
       },
