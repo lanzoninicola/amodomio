@@ -32,6 +32,12 @@ import {
   validateMedia,
   type SocialChannel,
 } from "../social-publication.shared";
+import { TikTokPublicationConfirmation } from "./tiktok-publication-confirmation";
+import {
+  tikTokConsentContext,
+  tikTokDisclosure,
+} from "../tiktok-publication.shared";
+import type { SocialOptions } from "../social-publication.shared";
 import type { CreatorInfo } from "../social-adapters.server";
 
 export type ComposerPost = {
@@ -58,6 +64,7 @@ export type ComposerConnections = {
   whatsapp: boolean;
   googleLocation: boolean;
   creator: CreatorInfo | null;
+  tiktokError?: string;
   setup: { tiktok: boolean; google: boolean };
 };
 export type ComposerFeedback = {
@@ -382,13 +389,37 @@ function PublishControls({
   const [privacy, setPrivacy] = useState("");
   const [commercial, setCommercial] = useState(false),
     [ownBrand, setOwnBrand] = useState(false),
-    [paid, setPaid] = useState(false),
-    [consent, setConsent] = useState(false);
+    [paid, setPaid] = useState(false);
+  const [allowComment, setAllowComment] = useState(false);
+  const [allowDuet, setAllowDuet] = useState(false);
+  const [allowStitch, setAllowStitch] = useState(false);
+  const [confirmedTikTokContext, setConfirmedTikTokContext] = useState("");
   const images = post.Media.filter((item) => item.kind === "image");
   const [googleMedia, setGoogleMedia] = useState(
     images.length === 1 ? images[0].id : ""
   );
   const creator = connection.creator;
+  const confirmationOptions: SocialOptions = {
+    privacy,
+    commercial,
+    ownBrand,
+    paidPartnership: paid,
+    allowComment,
+    allowDuet,
+    allowStitch,
+    consent: false,
+    madeForKids: false,
+    youtubePrivacy: "private",
+  };
+  const tikTokContext = tikTokConsentContext({
+    account: creator?.creator_username || creator?.creator_nickname || "",
+    media: media?.mediaUrl || "",
+    title,
+    caption,
+    options: confirmationOptions,
+  });
+  const consent = confirmedTikTokContext === tikTokContext;
+
   const ready = (channel: SocialChannel) =>
     channel === "whatsapp-status"
       ? connection.whatsapp
@@ -511,7 +542,9 @@ function PublishControls({
                 ? "Enviado ao WhatsApp"
                 : stateLabels[target.status]
               : !ready(channel)
-              ? "Conexão pendente"
+              ? channel === "tiktok" && connection.tiktokError
+                ? connection.tiktokError
+                : "Conexão pendente"
               : !compatible(channel)
               ? !media
                 ? "Escolha uma mídia"
@@ -589,7 +622,8 @@ function PublishControls({
                     />
                   ) : null}
                 </label>
-                {!ready(channel) ? (
+                {!ready(channel) &&
+                !(channel === "tiktok" && connection.tiktokError) ? (
                   <div className="px-3 pb-3 pl-10">
                     <a
                       href={connectHref(channel)}
@@ -718,6 +752,8 @@ function PublishControls({
               <input
                 type="checkbox"
                 name="allowComment"
+                checked={allowComment}
+                onChange={(event) => setAllowComment(event.target.checked)}
                 disabled={creator.comment_disabled}
               />
               Permitir comentários
@@ -728,6 +764,8 @@ function PublishControls({
                   <input
                     type="checkbox"
                     name="allowDuet"
+                    checked={allowDuet}
+                    onChange={(event) => setAllowDuet(event.target.checked)}
                     disabled={creator.duet_disabled}
                   />
                   Permitir Dueto
@@ -736,6 +774,8 @@ function PublishControls({
                   <input
                     type="checkbox"
                     name="allowStitch"
+                    checked={allowStitch}
+                    onChange={(event) => setAllowStitch(event.target.checked)}
                     disabled={creator.stitch_disabled}
                   />
                   Permitir Costurar
@@ -775,6 +815,7 @@ function PublishControls({
                     type="checkbox"
                     name="paidPartnership"
                     checked={paid}
+                    disabled={busy || privacy === "SELF_ONLY"}
                     onChange={(event) => {
                       setPaid(event.target.checked);
                       if (event.target.checked && privacy === "SELF_ONLY")
@@ -785,41 +826,17 @@ function PublishControls({
                 </label>
               </>
             ) : null}
-            <label className="flex gap-2 border-t pt-3">
-              <input
-                type="checkbox"
-                name="consent"
-                checked={consent}
-                onChange={(event) => setConsent(event.target.checked)}
-                required
-              />
-              <span>
-                Ao publicar, concordo com a{" "}
-                <a
-                  href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline"
-                >
-                  confirmação de uso de música
-                </a>
-                {paid ? (
-                  <>
-                    {" "}
-                    e com a{" "}
-                    <a
-                      href="https://www.tiktok.com/legal/page/global/bc-policy/en"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline"
-                    >
-                      política de conteúdo de marca
-                    </a>
-                  </>
-                ) : null}{" "}
-                do TikTok.
-              </span>
-            </label>
+            {commercial && privacy === "SELF_ONLY" ? (
+              <p>
+                Parceria paga exige visibilidade pública ou para amigos. Altere
+                quem pode ver para habilitar essa opção.
+              </p>
+            ) : null}
+            {tikTokDisclosure(confirmationOptions, media?.kind || "image") ? (
+              <p role="status" className="font-medium">
+                {tikTokDisclosure(confirmationOptions, media?.kind || "image")}
+              </p>
+            ) : null}
           </fieldset>
         </section>
       ) : null}
@@ -882,6 +899,21 @@ function PublishControls({
             serão repetidos.
           </p>
         )}
+        {selectedTiktok && creator && media ? (
+          <TikTokPublicationConfirmation
+            creator={creator}
+            media={media}
+            title={title}
+            caption={caption}
+            options={confirmationOptions}
+            checked={consent}
+            onChange={(checked) =>
+              setConfirmedTikTokContext(checked ? tikTokContext : "")
+            }
+            disabled={busy}
+            name="consent"
+          />
+        ) : null}
         {post.status === "draft" ? (
           <input type="hidden" name="activateDraft" value="on" />
         ) : null}

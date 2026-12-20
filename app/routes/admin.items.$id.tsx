@@ -90,6 +90,7 @@ const itemNavigation = [
   { name: "Custos", href: "costs" },
   { name: "Movimentação estoque", href: "stock-movements" },
   { name: "Receitas", href: "recipes" },
+  { name: "Preparação da cozinha", href: "preparacao" },
   { name: "Fichas de Custo", href: "item-cost-sheets" },
   { name: "Compras", href: "purchases" },
   { name: "Etiquetas", href: "labeling" },

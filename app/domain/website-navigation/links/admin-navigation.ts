@@ -546,6 +546,13 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
       title: "Produção",
       items: [
         {
+          title: "Listas da cozinha",
+          href: "/admin/producao/preparacao",
+          items: [],
+          disabled: false,
+          tags: ["pre-preparo", "mise en place", "cozinha", "preparacao"],
+        },
+        {
           title: "Estoque de massa",
           href: `/admin/kds/atendimento/${todayLocalYMD()}/estoque-massa`,
           items: [],

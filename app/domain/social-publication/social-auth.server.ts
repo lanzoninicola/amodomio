@@ -103,7 +103,7 @@ async function config(provider: SocialProvider) {
   };
 }
 const scopes = {
-  tiktok: ["user.info.basic", "video.publish"],
+  tiktok: ["video.publish"],
   google: [
     "https://www.googleapis.com/auth/business.manage",
     "https://www.googleapis.com/auth/youtube.upload",
@@ -135,7 +135,7 @@ export async function beginSocialOAuth(
   const requestedReturn =
     new URL(request.url).searchParams.get("returnTo") || "";
   if (
-    /^\/admin\/marketing\/publicacoes\/[a-zA-Z0-9-]+\/distribuir$/.test(
+    /^\/admin\/(?:marketing\/publicacoes\/[a-zA-Z0-9-]+\/distribuir|mobile\/publicacoes\/[a-zA-Z0-9-]+)$/.test(
       requestedReturn
     )
   )
