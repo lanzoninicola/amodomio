@@ -56,8 +56,11 @@ No app já criado:
 
 1. Preencha ícone, nome, descrição verdadeira do uso, site, termos e privacidade.
 2. Adicione Login Kit (Web) e Content Posting API / Direct Post.
-3. Cadastre a URL de retorno exata definida acima e solicite `user.info.basic`
-   e `video.publish`.
+3. Cadastre a URL de retorno exata definida acima e solicite somente `video.publish`.
+   O nome e as opções da conta vêm de Creator Info, autorizado por esse mesmo escopo.
+   `user.info.basic` não é necessário para este fluxo; revise também a seleção
+   de escopos no Developer Portal. Autorizações existentes com permissões extras
+   continuam funcionando.
 4. Em URL properties, verifique o domínio/prefixo HTTPS que hospeda as mídias.
    O envio usa `PULL_FROM_URL`.
 5. Configure Settings e segredo no servidor, depois use **Conectar TikTok** na aba.
@@ -162,3 +165,75 @@ jurídica. A equipe deve manter os documentos e o atendimento das solicitações
 alinhados à operação real, inclusive retenção, revogação e exclusão.
 
 Estas URLs só estarão disponíveis no domínio público depois do deploy.
+
+
+## Preparação para a review do TikTok — uso interno
+
+Público confirmado em 20/12/2026: equipe interna A Modo Mio. O acesso continua
+restrito a admin/superAdmin. Não descrever este sistema como um produto aberto
+a outros criadores ou empresas.
+
+**Elegibilidade pendente:** as diretrizes atuais do Direct Post excluem ferramentas
+limitadas às contas administradas pela própria equipe. A conclusão dos testes e
+um vídeo demonstrativo não resolvem esse impedimento. Consulte o suporte do
+TikTok sobre o caso real antes de investir na submissão final; não há garantia
+de aprovação. App Review e auditoria de Direct Post são verificações distintas.
+
+Fontes verificadas em 20/12/2026:
+
+- https://developers.tiktok.com/docs/en/content-sharing-guidelines
+- https://developers.tiktok.com/docs/en/app-review-guidelines
+- https://developers.tiktok.com/docs/en/content-posting-api-reference-query-creator-info
+
+### Ensaio em sandbox
+
+1. No Developer Portal, confirmar Sandbox, aplicativo e conta de teste autorizada.
+   Usar as credenciais desse ambiente no servidor em que o ensaio será executado;
+   não substituir credenciais de produção para o teste.
+2. Confirmar callback, domínio web e páginas públicas de termos/privacidade.
+   `/admin/mobile` é uma interface web responsiva, não um aplicativo nativo.
+3. Em URL properties, verificar a propriedade do domínio/prefixo HTTPS do arquivo
+   que será enviado. A lista local de hosts permitidos não comprova essa verificação.
+4. Abrir a central mobile, conectar a conta de teste e conferir nome da conta,
+   privacidades e interações retornadas por Creator Info. Limites de conta ou
+   falhas nessa consulta precisam impedir a seleção e o envio ao TikTok.
+5. Usar um vídeo curto, original e sem música de terceiros. Conferir prévia e
+   legenda; não adicionar marca d'água automaticamente.
+6. Selecionar explicitamente a privacidade disponível. Clientes sem auditoria têm
+   restrições de conta e de visibilidade (`SELF_ONLY`); seguir as restrições
+   exibidas pelo TikTok. Não testar parceria paga com visibilidade privada.
+7. Conferir as opções comerciais e o aviso do rótulo aplicado. Na confirmação
+   final, conferir conta, privacidade, prévia, legenda e declaração de termos.
+   O consentimento deve ser renovado se o conteúdo ou as opções mudarem.
+8. O operador confirma o envio de teste. Aguardar a confirmação final do TikTok;
+   registrar também a conferência do conteúdo na conta de teste. Uma resposta de
+   inicialização ou testes com mocks não provam a publicação real.
+9. Manter a tela aberta até concluir o processamento ou confirmar a execução do
+   worker. Não reenviar automaticamente se ocorrer timeout ou resultado incerto.
+
+### Roteiro de gravação, após resolver a elegibilidade e concluir o ensaio
+
+- Mostrar o domínio cadastrado e o acesso à central mobile.
+- Mostrar a autorização TikTok e o retorno à mesma publicação, sem expor segredos.
+- Mostrar seleção de mídia, prévia e edição da legenda.
+- Abrir o canal TikTok: conta, privacidade escolhida manualmente, interações e
+  declaração comercial; demonstrar os controles relevantes ao conteúdo usado.
+- Mostrar a confirmação final e a aceitação dos termos junto ao botão de envio.
+- Mostrar processamento e resultado final; conferir o conteúdo na conta TikTok.
+- Demonstrar todos os produtos e escopos solicitados; a implementação pede apenas
+  `video.publish`. Usar sandbox para a primeira review. Respeitar o limite do
+  portal de cinco arquivos de até 50 MB cada.
+
+### Descrição verdadeira para consulta ao suporte
+
+> A Modo Mio is an internal bakery operations web application. Its publishing
+> module is restricted to authorized A Modo Mio staff and is used to prepare
+> original bakery photos and videos for the TikTok account managed by the team.
+> The integration requests video.publish to retrieve creator information,
+> collect posting choices and consent, submit content and check publishing
+> status. It is not offered to external creators or other businesses. Please
+> confirm whether this internal use case is eligible for your integration programs.
+
+Nenhuma consulta ao suporte, submissão de review ou publicação real é executada
+por este documento. Registrar a evidência do ensaio antes de declarar o fluxo
+validado de ponta a ponta.

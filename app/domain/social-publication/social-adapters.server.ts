@@ -25,6 +25,7 @@ export type PublishResult = {
 };
 export type CreatorInfo = {
   creator_nickname: string;
+  creator_username?: string;
   privacy_level_options: string[];
   comment_disabled: boolean;
   duet_disabled: boolean;

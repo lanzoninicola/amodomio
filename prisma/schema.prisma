@@ -60,6 +60,7 @@ model Recipe {
   RecipeBaking                     RecipeBaking?
   Templates                        RecipeTemplate[]
   Preparations                     RecipePreparation[]
+  KitchenTasks                     KitchenPreparationTask[]
   ProductionOrders                 ProductionOrder[]
   ProductionOrderTemplates         ProductionOrderTemplate[]
 
@@ -313,6 +314,8 @@ model Item {
   PurchaseShoppingListItem     PurchaseShoppingListItem[]
   LabelingConfig               ItemLabelingConfig?
   FoodLabels                   FoodLabel[]
+  KitchenPreparationLinks      ItemKitchenPreparation[]
+  KitchenPreparationTasks      KitchenPreparationTask[] @relation("KitchenTaskIngredient")
 
   @@index([categoryId], map: "items_category_id_idx")
   @@index([classification], map: "items_classification_idx")
@@ -3680,4 +3683,36 @@ model SuitableSettings {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("suitable_settings")
+}
+
+// Reusable kitchen tasks, independent of daily execution or demand.
+model KitchenPreparationTask {
+  id           String @id @default(uuid())
+  kind         String
+  name         String
+  normalizedName String @map("normalized_name")
+  itemId       String? @map("item_id")
+  recipeId     String? @map("recipe_id")
+  instructions String? @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at")
+  Item         Item? @relation("KitchenTaskIngredient", fields: [itemId], references: [id], onDelete: SetNull)
+  Recipe       Recipe? @relation(fields: [recipeId], references: [id], onDelete: SetNull)
+  Links        ItemKitchenPreparation[]
+
+  @@unique([kind, normalizedName])
+  @@index([itemId])
+  @@index([recipeId])
+  @@map("kitchen_preparation_tasks")
+}
+
+model ItemKitchenPreparation {
+  itemId String @map("item_id")
+  taskId String @map("task_id")
+  Item   Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  Task   KitchenPreparationTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([itemId, taskId])
+  @@index([taskId])
+  @@map("item_kitchen_preparations")
 }

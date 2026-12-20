@@ -16,6 +16,7 @@ import {
 
 export default function AdminMobileLayout() {
   const { pathname } = useLocation();
+  const isPublications = pathname.startsWith("/admin/mobile/publicacoes");
   const isHome = pathname === "/admin/mobile";
   const isEstoque = pathname.startsWith("/admin/mobile/estoque-massa");
   const isProgramacao = pathname.startsWith("/admin/mobile/programacao-diaria");
@@ -50,7 +51,7 @@ export default function AdminMobileLayout() {
   const isNewPizzaFlavor = pathname.startsWith(
     "/admin/mobile/novo-sabor-pizza"
   );
-  const pageTitle = isEstoque
+  const pageTitle = isPublications ? "Publicações" : isEstoque
     ? "Estoque de massa"
     : isProgramacao
     ? "Programação diária"
@@ -208,7 +209,7 @@ export default function AdminMobileLayout() {
             </Link>
 
             <Link
-              to="/admin/marketing/publicacoes"
+              to="/admin/mobile/publicacoes"
               className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
             >
               <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-pink-100 text-pink-700">
@@ -219,7 +220,7 @@ export default function AdminMobileLayout() {
                   Publicações
                 </span>
                 <span className="col-span-2 text-[11px] leading-snug text-slate-600">
-                  Criar e acompanhar posts do marketing
+                  Criar publicações com foto ou vídeo
                 </span>
               </span>
             </Link>

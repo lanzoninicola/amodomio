@@ -80,7 +80,7 @@ describe("autorização das contas sociais", () => {
     expect(location.searchParams.get("redirect_uri")).toBe(
       "https://www.amodomio.com.br/auth/social/tiktok/callback"
     );
-    expect(location.searchParams.get("scope")).toContain("video.publish");
+    expect(location.searchParams.get("scope")).toBe("video.publish");
     expect(location.toString()).not.toContain("unit-test-client-secret");
   });
   it("recusa estado inválido ou troca de administrador antes de trocar o código", async () => {
@@ -102,7 +102,7 @@ describe("autorização das contas sociais", () => {
           access_token: "SECRET-ACCESS-TOKEN",
           refresh_token: "SECRET-REFRESH-TOKEN",
           expires_in: 3600,
-          scope: "user.info.basic,video.publish",
+          scope: "video.publish",
         })
       )
     );
@@ -114,6 +114,31 @@ describe("autorização das contas sociais", () => {
     expect(mocks.rows[0].value).not.toContain("SECRET");
     expect(await socialAccessToken("tiktok")).toBe("SECRET-ACCESS-TOKEN");
   });
+  it.each([
+    "/admin/mobile/publicacoes/post-123",
+    "/admin/mobile/publicacoes/nova",
+  ])(
+    "retorna à experiência mobile após conectar a conta: %s",
+    async (returnTo) => {
+      const { state, cookie } = await authorization(returnTo);
+      fetchMock.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            access_token: "token",
+            expires_in: 3600,
+            scope: "video.publish",
+          })
+        )
+      );
+      const response = await finishSocialOAuth(
+        callback(state!, cookie),
+        "tiktok"
+      );
+      expect(response.headers.get("location")).toBe(
+        `${returnTo}?connection=connected`
+      );
+    }
+  );
   it("retorna ao cadastro de origem sem permitir redirecionamento externo", async () => {
     fetchMock.mockResolvedValue(
       new Response(
@@ -121,7 +146,7 @@ describe("autorização das contas sociais", () => {
           access_token: "token",
           refresh_token: "refresh",
           expires_in: 3600,
-          scope: "user.info.basic,video.publish",
+          scope: "video.publish",
         })
       )
     );
@@ -141,7 +166,7 @@ describe("autorização das contas sociais", () => {
         JSON.stringify({
           access_token: "token",
           expires_in: 3600,
-          scope: "user.info.basic,video.publish",
+          scope: "video.publish",
         })
       )
     );
