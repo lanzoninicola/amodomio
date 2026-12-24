@@ -7,7 +7,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getInstagramPublishingCredentials } from "~/domain/instagram/instagram-facebook-login.server";
 import { getInstagramSettings } from "~/domain/instagram/instagram-settings.server";
-import { socialAccessToken } from "./social-auth.server";
+import {
+  socialAccessToken,
+  type TikTokAuthContext,
+} from "./social-auth.server";
 import { getSocialSettings } from "./social-settings.server";
 import {
   validateMedia,
@@ -22,6 +25,7 @@ export type PublishResult = {
   stage: string;
   state: "processing" | "active";
   url?: string;
+  tiktokContext?: TikTokAuthContext;
 };
 export type CreatorInfo = {
   creator_nickname: string;
@@ -74,10 +78,14 @@ export async function apiJson(
   }
   return payload;
 }
-async function tiktokApi(path: string, body: unknown) {
+async function tiktokApi(
+  path: string,
+  body: unknown,
+  context?: TikTokAuthContext
+) {
   return apiJson(
     `https://open.tiktokapis.com/v2/${path}/`,
-    await socialAccessToken("tiktok"),
+    await socialAccessToken("tiktok", context),
     body
   );
 }
@@ -88,8 +96,14 @@ export async function getYoutubeChannel() {
   );
   return data.items?.[0]?.snippet?.title as string | undefined;
 }
-export async function getTikTokCreator(): Promise<CreatorInfo> {
-  const payload = await tiktokApi("post/publish/creator_info/query", {});
+export async function getTikTokCreator(
+  context?: TikTokAuthContext
+): Promise<CreatorInfo> {
+  const payload = await tiktokApi(
+    "post/publish/creator_info/query",
+    {},
+    context
+  );
   if (!Array.isArray(payload.data?.privacy_level_options))
     throw new Error("Não foi possível consultar as opções da conta TikTok.");
   return payload.data;
@@ -259,12 +273,18 @@ export async function submitSocial(
   media: SocialMedia,
   title: string,
   caption: string,
-  options: SocialOptions
+  options: SocialOptions,
+  tiktokContext?: TikTokAuthContext
 ): Promise<PublishResult> {
   validateMedia(channel, media.kind, title, caption);
   const mediaUrl = publicMediaUrl(media.mediaUrl);
   if (channel === "tiktok") {
-    const creator = await getTikTokCreator();
+    const settings = await getSocialSettings();
+    const context: TikTokAuthContext = tiktokContext || {
+      environment: settings.tiktokEnvironment || "production",
+      clientId: settings.tiktokKey,
+    };
+    const creator = await getTikTokCreator(context);
     validateTikTokOptions(options, creator);
     const postInfo = {
       privacy_level: options.privacy,
@@ -274,33 +294,42 @@ export async function submitSocial(
     };
     const payload =
       media.kind === "video"
-        ? await tiktokApi("post/publish/video/init", {
-            post_info: {
-              ...postInfo,
-              title: caption,
-              disable_duet: creator.duet_disabled || !options.allowDuet,
-              disable_stitch: creator.stitch_disabled || !options.allowStitch,
+        ? await tiktokApi(
+            "post/publish/video/init",
+            {
+              post_info: {
+                ...postInfo,
+                title: caption,
+                disable_duet: creator.duet_disabled || !options.allowDuet,
+                disable_stitch: creator.stitch_disabled || !options.allowStitch,
+              },
+              source_info: { source: "PULL_FROM_URL", video_url: mediaUrl },
             },
-            source_info: { source: "PULL_FROM_URL", video_url: mediaUrl },
-          })
-        : await tiktokApi("post/publish/content/init", {
-            post_info: {
-              ...postInfo,
-              title,
-              description: caption,
+            context
+          )
+        : await tiktokApi(
+            "post/publish/content/init",
+            {
+              post_info: {
+                ...postInfo,
+                title,
+                description: caption,
+              },
+              source_info: {
+                source: "PULL_FROM_URL",
+                photo_cover_index: 0,
+                photo_images: [mediaUrl],
+              },
+              post_mode: "DIRECT_POST",
+              media_type: "PHOTO",
             },
-            source_info: {
-              source: "PULL_FROM_URL",
-              photo_cover_index: 0,
-              photo_images: [mediaUrl],
-            },
-            post_mode: "DIRECT_POST",
-            media_type: "PHOTO",
-          });
+            context
+          );
     if (!payload.data?.publish_id)
       throw new Error("O TikTok não retornou o identificador do envio.");
     return {
       externalId: payload.data.publish_id,
+      tiktokContext: context,
       stage: "tiktok-publish",
       state: "processing",
     };
@@ -414,9 +443,16 @@ export async function checkSocial(
   previous: PublishResult
 ): Promise<PublishResult> {
   if (channel === "tiktok") {
-    const payload = await tiktokApi("post/publish/status/fetch", {
-      publish_id: previous.externalId,
-    });
+    const payload = await tiktokApi(
+      "post/publish/status/fetch",
+      {
+        publish_id: previous.externalId,
+      },
+      previous.tiktokContext || {
+        environment: "production",
+        clientId: (await getSocialSettings("production")).tiktokKey,
+      }
+    );
     if (payload.data?.status === "FAILED")
       throw new RejectedPublicationError(
         `TikTok: ${String(payload.data.fail_reason || "falha no processamento")

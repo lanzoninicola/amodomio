@@ -7,7 +7,12 @@ import {
 import { createCookieSessionStorage, redirect } from "@remix-run/node";
 import prisma from "~/lib/prisma/client.server";
 import { authenticator } from "~/domain/auth/google.server";
-import { getSocialSettings, SOCIAL_CONTEXT } from "./social-settings.server";
+import {
+  getSocialSettings,
+  SOCIAL_CONTEXT,
+  type TikTokEnvironment,
+  parseTikTokEnvironment,
+} from "./social-settings.server";
 
 export type SocialProvider = "tiktok" | "google";
 export function parseProvider(value?: string): SocialProvider {
@@ -58,15 +63,32 @@ type Token = {
   refresh_token: string;
   expiresAt: number;
   scope: string;
+  clientId?: string;
 };
-async function tokenRow(provider: SocialProvider) {
+export type TikTokAuthContext = {
+  environment: TikTokEnvironment;
+  clientId: string;
+};
+function tokenName(provider: SocialProvider, environment?: TikTokEnvironment) {
+  return `${provider}${
+    provider === "tiktok" && environment === "sandbox" ? ".sandbox" : ""
+  }.oauth.encrypted`;
+}
+async function tokenRow(
+  provider: SocialProvider,
+  environment?: TikTokEnvironment
+) {
   return prisma.setting.findFirst({
-    where: { context: SOCIAL_CONTEXT, name: `${provider}.oauth.encrypted` },
+    where: { context: SOCIAL_CONTEXT, name: tokenName(provider, environment) },
     orderBy: { createdAt: "desc" },
   });
 }
-async function saveToken(provider: SocialProvider, token: Token) {
-  const row = await tokenRow(provider),
+async function saveToken(
+  provider: SocialProvider,
+  token: Token,
+  environment?: TikTokEnvironment
+) {
+  const row = await tokenRow(provider, environment),
     value = encrypt(token);
   if (row)
     await prisma.setting.update({ where: { id: row.id }, data: { value } });
@@ -74,15 +96,20 @@ async function saveToken(provider: SocialProvider, token: Token) {
     await prisma.setting.create({
       data: {
         context: SOCIAL_CONTEXT,
-        name: `${provider}.oauth.encrypted`,
+        name: tokenName(provider, environment),
         type: "string",
         value,
         createdAt: new Date(),
       },
     });
 }
-async function config(provider: SocialProvider) {
-  const settings = await getSocialSettings();
+async function config(
+  provider: SocialProvider,
+  environment?: TikTokEnvironment
+) {
+  const settings = await getSocialSettings(
+    provider === "google" ? "production" : environment
+  );
   const id =
     provider === "tiktok" ? settings.tiktokKey : settings.googleClientId;
   const callback =
@@ -95,9 +122,13 @@ async function config(provider: SocialProvider) {
   return {
     id,
     callback,
+    environment:
+      provider === "tiktok"
+        ? settings.tiktokEnvironment || "production"
+        : undefined,
     secret: required(
       provider === "tiktok"
-        ? "TIKTOK_CLIENT_SECRET"
+        ? settings.tiktokSecretName || "TIKTOK_CLIENT_SECRET"
         : "SOCIAL_GOOGLE_CLIENT_SECRET"
     ),
   };
@@ -127,19 +158,45 @@ export async function beginSocialOAuth(
   request: Request,
   provider: SocialProvider
 ) {
-  const user = await requireSocialAdmin(request),
-    app = await config(provider),
+  const user = await requireSocialAdmin(request);
+  const requestedEnvironment =
+    provider === "tiktok"
+      ? new URL(request.url).searchParams.get("environment")
+      : null;
+  let explicitEnvironment: TikTokEnvironment | undefined;
+  if (requestedEnvironment) {
+    try {
+      explicitEnvironment = parseTikTokEnvironment(requestedEnvironment);
+    } catch {
+      throw new Response("Ambiente TikTok inválido.", { status: 400 });
+    }
+  }
+  const app = await config(provider, explicitEnvironment),
     storage = sessionStorage();
   const session = await storage.getSession(),
     state = randomBytes(32).toString("hex");
   const requestedReturn =
     new URL(request.url).searchParams.get("returnTo") || "";
-  if (
-    /^\/admin\/(?:marketing\/publicacoes\/[a-zA-Z0-9-]+\/distribuir|mobile\/publicacoes\/[a-zA-Z0-9-]+)$/.test(
+  if (explicitEnvironment)
+    session.set(
+      "returnTo",
+      `/admin/marketing/integracoes/tiktok/${
+        explicitEnvironment === "sandbox" ? "sandbox" : "producao"
+      }`
+    );
+  else if (
+    /^\/admin\/(?:marketing\/(?:integracoes(?:\/(?:tiktok(?:\/(?:producao|sandbox))?|google|youtube))?|publicacoes\/(?:[a-zA-Z0-9-]+\/distribuir|integracoes)|tiktok|google|youtube)|mobile\/publicacoes\/[a-zA-Z0-9-]+)$/.test(
       requestedReturn
     )
   )
     session.set("returnTo", requestedReturn);
+  if (explicitEnvironment)
+    session.set("explicitEnvironment", explicitEnvironment);
+  session.set("app", {
+    id: app.id,
+    callback: app.callback,
+    environment: app.environment,
+  });
   session.set("state", state);
   session.set("provider", provider);
   session.set("user", user.email);
@@ -165,9 +222,9 @@ export async function beginSocialOAuth(
 }
 async function exchange(
   provider: SocialProvider,
-  params: Record<string, string>
+  params: Record<string, string>,
+  app: Awaited<ReturnType<typeof config>>
 ) {
-  const app = await config(provider);
   const response = await fetch(
     provider === "tiktok"
       ? "https://open.tiktokapis.com/v2/oauth/token/"
@@ -220,40 +277,77 @@ export async function finishSocialOAuth(
     });
   const code = url.searchParams.get("code");
   if (!code) throw new Response("Código ausente", { status: 400, headers });
-  const app = await config(provider),
-    payload = await exchange(provider, {
+  const explicitEnvironment =
+    provider === "tiktok" && session.get("explicitEnvironment")
+      ? parseTikTokEnvironment(session.get("explicitEnvironment"))
+      : undefined;
+  const app = await config(provider, explicitEnvironment);
+  const original = session.get("app");
+  if (
+    !original ||
+    original.id !== app.id ||
+    original.callback !== app.callback ||
+    original.environment !== app.environment
+  )
+    throw new Response(
+      "A configuração mudou. Conecte novamente no ambiente desejado.",
+      { status: 400, headers }
+    );
+  const payload = await exchange(
+    provider,
+    {
       grant_type: "authorization_code",
       code,
       redirect_uri: app.callback,
-    });
+    },
+    app
+  );
   const granted = String(payload.scope || "").split(/[ ,]+/);
   if (scopes[provider].some((scope) => !granted.includes(scope)))
     throw new Response(
       "Autorize todas as permissões solicitadas e conecte novamente.",
       { status: 400, headers }
     );
-  await saveToken(provider, {
-    access_token: payload.access_token,
-    refresh_token: payload.refresh_token || "",
-    scope: payload.scope,
-    expiresAt: Date.now() + Number(payload.expires_in) * 1000,
-  });
+  await saveToken(
+    provider,
+    {
+      access_token: payload.access_token,
+      refresh_token: payload.refresh_token || "",
+      scope: payload.scope,
+      clientId: app.id,
+      expiresAt: Date.now() + Number(payload.expires_in) * 1000,
+    },
+    app.environment
+  );
   return redirect(`${returnTo}?connection=connected`, {
     headers,
   });
 }
-export async function socialConnection(provider: SocialProvider) {
-  const row = await tokenRow(provider);
-  if (!row?.value) return false;
+export async function socialConnection(
+  provider: SocialProvider,
+  environment?: TikTokEnvironment
+) {
   try {
+    const app = await config(provider, environment);
+    const row = await tokenRow(provider, app.environment);
+    if (!row?.value) return false;
     const token = decrypt(row.value);
+    if (token.clientId && token.clientId !== app.id) return false;
     return Boolean(token.refresh_token || token.expiresAt > Date.now());
   } catch {
     return false;
   }
 }
-export async function socialAccessToken(provider: SocialProvider) {
-  const row = await tokenRow(provider);
+export async function socialAccessToken(
+  provider: SocialProvider,
+  context?: TikTokAuthContext
+) {
+  const app = await config(provider, context?.environment);
+  if (context && context.clientId !== app.id)
+    throw new Error(
+      "A configuração deste envio mudou. Restaure a chave original para consultar o resultado."
+    );
+  const row = await tokenRow(provider, app.environment);
   if (!row)
     throw new Error(
       `Conecte a conta ${
@@ -261,21 +355,31 @@ export async function socialAccessToken(provider: SocialProvider) {
       } primeiro.`
     );
   const token = decrypt(row.value);
+  if (token.clientId && token.clientId !== app.id)
+    throw new Error("A chave do app mudou. Reconecte a conta.");
   if (token.expiresAt > Date.now() + 60_000) return token.access_token;
   if (!token.refresh_token)
     throw new Error("A autorização expirou. Reconecte a conta.");
   // Serialize refreshes through a DB transaction so rotated TikTok refresh tokens cannot race across workers.
   return prisma.$transaction(
     async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`social-oauth:${provider}`}))::text`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`social-oauth:${provider}:${
+        app.environment || "default"
+      }`}))::text`;
       const latest = await tx.setting.findUnique({ where: { id: row.id } });
       if (!latest) throw new Error("Reconecte a conta.");
       const current = decrypt(latest.value);
+      if (current.clientId && current.clientId !== app.id)
+        throw new Error("Reconecte a conta.");
       if (current.expiresAt > Date.now() + 60_000) return current.access_token;
-      const payload = await exchange(provider, {
-        grant_type: "refresh_token",
-        refresh_token: current.refresh_token,
-      });
+      const payload = await exchange(
+        provider,
+        {
+          grant_type: "refresh_token",
+          refresh_token: current.refresh_token,
+        },
+        app
+      );
       await tx.setting.update({
         where: { id: row.id },
         data: {
@@ -283,6 +387,7 @@ export async function socialAccessToken(provider: SocialProvider) {
             access_token: payload.access_token,
             refresh_token: payload.refresh_token || current.refresh_token,
             scope: payload.scope || current.scope,
+            clientId: app.id,
             expiresAt: Date.now() + Number(payload.expires_in) * 1000,
           }),
         },

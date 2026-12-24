@@ -4,6 +4,8 @@ vi.mock("./social-auth.server", () => ({
 }));
 vi.mock("./social-settings.server", () => ({
   getSocialSettings: vi.fn(async () => ({
+    tiktokKey: "public-key",
+    tiktokEnvironment: "production",
     googleLocation: "accounts/1/locations/2",
     allowedHosts: [],
   })),
@@ -105,6 +107,7 @@ describe("publicação em canais externos", () => {
     });
     expect(result).toEqual({
       externalId: "publish-1",
+      tiktokContext: { environment: "production", clientId: "public-key" },
       stage: "tiktok-publish",
       state: "processing",
     });
@@ -230,4 +233,20 @@ describe("publicação em canais externos", () => {
     ])
       expect(() => publicMediaUrl(url)).toThrow();
   });
+});
+
+it("consulta o envio no ambiente registrado, independentemente do ambiente ativo", async () => {
+  const { socialAccessToken } = await import("./social-auth.server");
+  fetchMock.mockResolvedValueOnce(
+    response({ data: { status: "PUBLISH_COMPLETE" }, error: { code: "ok" } })
+  );
+  const context = { environment: "sandbox" as const, clientId: "sandbox-key" };
+  const result = await checkSocial("tiktok", {
+    externalId: "sandbox-publish",
+    stage: "tiktok-publish",
+    state: "processing",
+    tiktokContext: context,
+  });
+  expect(socialAccessToken).toHaveBeenLastCalledWith("tiktok", context);
+  expect(result).toMatchObject({ state: "active", tiktokContext: context });
 });

@@ -21,12 +21,15 @@ import {
   type SocialOptions,
 } from "./social-publication.shared";
 
+import type { TikTokAuthContext } from "./social-auth.server";
+
 export type ChannelResult = {
   channel: SocialChannel;
   state: string;
   message: string;
 };
 export async function distributePost(input: {
+  tiktokContext?: TikTokAuthContext;
   postId: string;
   mediaId: string;
   googleMediaId?: string;
@@ -136,7 +139,8 @@ export async function distributePost(input: {
             channelMedia,
             input.title,
             input.caption,
-            input.options
+            input.options,
+            input.tiktokContext
           );
         await prisma.$transaction([
           prisma.contentPublicationExecution.update({

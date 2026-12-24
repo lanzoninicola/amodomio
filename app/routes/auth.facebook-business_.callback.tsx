@@ -6,7 +6,7 @@ import {
   validateInstagramFacebookState,
 } from "~/domain/instagram/instagram-facebook-login.server";
 
-const ADMIN_ROUTE = "/admin/marketing/instagram";
+const ADMIN_ROUTE = "/admin/marketing/integracoes/instagram";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await authenticator.isAuthenticated(request);

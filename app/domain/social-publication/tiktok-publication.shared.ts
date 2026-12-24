@@ -26,6 +26,8 @@ export function tikTokDisclosure(
 
 /** A confirmation applies only to the exact account, content and posting choices shown. */
 export function tikTokConsentContext(input: {
+  environment?: string;
+  clientKey?: string;
   account: string;
   media: string;
   title: string;
@@ -34,6 +36,8 @@ export function tikTokConsentContext(input: {
 }) {
   const { options } = input;
   return JSON.stringify([
+    input.environment,
+    input.clientKey,
     input.account,
     input.media,
     input.title,

@@ -1,5 +1,5 @@
 import type { MetaFunction } from "@remix-run/node";
-import { Link, Outlet } from "@remix-run/react";
+import { Link, NavLink, Outlet } from "@remix-run/react";
 import { ChevronLeft, PlusCircle } from "lucide-react";
 import Container from "~/components/layout/container/container";
 
@@ -49,6 +49,38 @@ export default function AdminMarketingContentPostsLayout() {
           </div>
         </section>
 
+        <nav
+          aria-label="Publicações"
+          className="flex gap-2 border-b border-slate-200 pb-3"
+        >
+          {[
+            {
+              to: "/admin/marketing/publicacoes",
+              label: "Publicações",
+              end: true,
+            },
+            {
+              to: "/admin/marketing/integracoes",
+              label: "Integrações",
+              end: false,
+            },
+          ].map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                `inline-flex min-h-11 items-center rounded-full px-5 text-sm font-semibold ${
+                  isActive
+                    ? "bg-black text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`
+              }
+            >
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
         <Outlet />
       </div>
     </Container>

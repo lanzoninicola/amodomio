@@ -17,6 +17,54 @@ de dez minutos pode ser liberado manualmente; conferir a rede antes de reenviar
 é necessário porque uma interrupção não prova que a plataforma recusou o envio.
 Arquivar o conteúdo não remove posts permanentes: eles exigem remoção na rede.
 
+## Inspeção das integrações
+
+O layout `/admin/marketing/integracoes`, acessível pelo menu **Integrações**, reúne o status dos canais e
+oferece acesso às páginas dedicadas por canal:
+`/admin/marketing/integracoes/tiktok`, `/admin/marketing/integracoes/instagram`,
+`/admin/marketing/integracoes/whatsapp`, `/admin/marketing/integracoes/google`,
+`/admin/marketing/integracoes/youtube` e `/admin/marketing/integracoes/cardapio`.
+O Pixel Facebook também está disponível em `/admin/marketing/integracoes/facebook-pixel`.
+Os endereços anteriores redirecionam preservando os parâmetros e, em POST, o método e o corpo (307).
+
+O TikTok usa as subrotas `/admin/marketing/integracoes/tiktok/producao` e
+`/admin/marketing/integracoes/tiktok/sandbox`. A raiz abre o ambiente ativo.
+Os formulários dessas páginas gravam a client key, o callback e os IDs nos
+Settings já existentes do banco; o App ID é compartilhado entre os ambientes.
+A integração lê esses mesmos registros, com prioridade sobre os valores do
+servidor. Secrets continuam no servidor, como no Instagram.
+
+Salvar ou conectar um ambiente não o ativa automaticamente. O botão
+**Usar Produção/Sandbox nas publicações** altera `tiktok.environment` explicitamente
+após verificar a presença das configurações e dos secrets daquele ambiente.
+A conexão usa o ambiente da subrota e retorna a ela após o OAuth, sem alterar o
+ambiente ativo. Autorizações iniciadas pelo editor continuam usando o ambiente
+ativo e são recusadas se ele mudar antes do callback. O ambiente ativo é o
+valor de `tiktok.environment` (`production` por padrão ou `sandbox`), editável na
+lista genérica de Settings, contexto `marketing-social`.
+
+Produção preserva `tiktok.client.key`, `tiktok.callback.url` e o secret de servidor
+`TIKTOK_CLIENT_SECRET`. Sandbox usa `tiktok.sandbox.client.key`,
+`tiktok.sandbox.callback.url` e **somente** `TIKTOK_SANDBOX_CLIENT_SECRET`.
+Também aceita `TIKTOK_SANDBOX_CLIENT_KEY` e `TIKTOK_SANDBOX_CALLBACK_URL` como
+fallback quando os respectivos Settings estão vazios. Valores não vazios em
+Settings têm prioridade. `tiktok.app.id` e `tiktok.sandbox.id` identificam o link
+para o portal e não substituem as credenciais.
+
+Após escolher e configurar o ambiente, conecte a conta nessa página. Os tokens
+são independentes (`tiktok.oauth.encrypted` para produção e
+`tiktok.sandbox.oauth.encrypted` para sandbox). Trocar a client key exige
+reconexão. No OAuth iniciado pelo editor, mudar o ambiente cancela a autorização.
+Nas subrotas, a autorização permanece vinculada ao ambiente selecionado. Mudar
+a configuração com o editor aberto exige atualizar e confirmar novamente.
+Novos envios guardam o ambiente e a client key pública para consultar o status
+com a conexão original; envios anteriores a essa separação usam produção.
+Secrets e tokens nunca são enviados pela página de inspeção.
+
+O status de autorização armazenada não comprova aprovação no TikTok nem
+verificação de domínio. A inspeção usa o servidor em que a aplicação está
+executando; não consulta os valores de outros deployments da Vercel.
+
 ## Configuração
 
 Os registros são criados pela central ou pela lista genérica em
@@ -165,7 +213,6 @@ jurídica. A equipe deve manter os documentos e o atendimento das solicitações
 alinhados à operação real, inclusive retenção, revogação e exclusão.
 
 Estas URLs só estarão disponíveis no domínio público depois do deploy.
-
 
 ## Preparação para a review do TikTok — uso interno
 

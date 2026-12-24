@@ -15,7 +15,7 @@ Integrações consumidoras identificam seus grupos com os metadados genéricos
 
 Já estão implementados:
 
-- tela de conexão em `/admin/marketing/instagram`;
+- tela de conexão em `/admin/marketing/integracoes/instagram`;
 - início do OAuth em `/auth/facebook-business`;
 - callback em `/auth/facebook-business/callback`;
 - descoberta da Página do Facebook e da conta profissional vinculada;
@@ -161,7 +161,7 @@ business_management
 ```
 
 7. Copie a **Identificação da configuração** gerada e salve no admin
-   `/admin/marketing/instagram`, campo **ID da configuração de login**.
+   `/admin/marketing/integracoes/instagram`, campo **ID da configuração de login**.
 
 ## Variáveis de ambiente
 
@@ -300,7 +300,7 @@ npm run dev
 5. Acesse:
 
 ```text
-http://localhost:3000/admin/marketing/instagram
+http://localhost:3000/admin/marketing/integracoes/instagram
 ```
 
 6. Confirme que todos os indicadores de configuração aparecem como
@@ -332,7 +332,7 @@ URLs gratuitas de túnel normalmente mudam ao reiniciar o processo.
 
 ## Fluxo técnico
 
-1. O admin abre `/admin/marketing/instagram`.
+1. O admin abre `/admin/marketing/integracoes/instagram`.
 2. O botão direciona para `/auth/facebook-business`.
 3. O servidor cria um `state` aleatório e o grava em cookie HTTP-only.
 4. O navegador é enviado para o diálogo OAuth da Meta.
@@ -562,7 +562,7 @@ login com o administrador do aplicativo e da Página.
 Ao voltar a esta integração:
 
 1. Leia este arquivo.
-2. Abra `/admin/marketing/instagram` e verifique a conexão.
+2. Abra `/admin/marketing/integracoes/instagram` e verifique a conexão.
 3. Confira a validade do token e use **Verificar conexão**.
 4. Confira `npx prisma migrate status`.
 5. Não altere a chave de criptografia já usada.

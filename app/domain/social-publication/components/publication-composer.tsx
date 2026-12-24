@@ -65,6 +65,8 @@ export type ComposerConnections = {
   googleLocation: boolean;
   creator: CreatorInfo | null;
   tiktokError?: string;
+  tiktokClientKey?: string;
+  tiktokEnvironment?: "production" | "sandbox";
   setup: { tiktok: boolean; google: boolean };
 };
 export type ComposerFeedback = {
@@ -412,6 +414,8 @@ function PublishControls({
     youtubePrivacy: "private",
   };
   const tikTokContext = tikTokConsentContext({
+    environment: connection.tiktokEnvironment,
+    clientKey: connection.tiktokClientKey,
     account: creator?.creator_username || creator?.creator_nickname || "",
     media: media?.mediaUrl || "",
     title,
@@ -464,7 +468,7 @@ function PublishControls({
     channel === "whatsapp-status"
       ? "/admin/whatsapp"
       : channel === "instagram-feed"
-      ? "/admin/marketing/instagram"
+      ? "/admin/marketing/integracoes/instagram"
       : channel === "tiktok"
       ? connection.setup.tiktok
         ? `/auth/social/tiktok?returnTo=${returnTo}`
@@ -515,6 +519,16 @@ function PublishControls({
     issue = "Confira a publicação anterior e confirme a nova tentativa.";
   return (
     <aside className="min-w-0 space-y-4">
+      <input
+        type="hidden"
+        name="tiktokEnvironment"
+        value={connection.tiktokEnvironment || "production"}
+      />
+      <input
+        type="hidden"
+        name="tiktokClientKey"
+        value={connection.tiktokClientKey || ""}
+      />
       <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">3. Onde publicar</h3>
@@ -710,7 +724,12 @@ function PublishControls({
       ) : null}
       {selectedTiktok && creator ? (
         <section className="space-y-3 rounded-2xl border bg-white p-4">
-          <h3 className="text-sm font-semibold">Opções do TikTok</h3>
+          <h3 className="text-sm font-semibold">
+            Opções do TikTok ·{" "}
+            {connection.tiktokEnvironment === "sandbox"
+              ? "Sandbox"
+              : "Produção"}
+          </h3>
           <Label htmlFor="social-privacy" className="text-xs text-slate-600">
             Quem pode ver
           </Label>
@@ -993,7 +1012,7 @@ function PublishControls({
               ? "Reconectar Google / YouTube"
               : "Configurar Google / YouTube"}
           </a>
-          <Link to="/admin/marketing/instagram" className="underline">
+          <Link to="/admin/marketing/integracoes/instagram" className="underline">
             Gerenciar Instagram
           </Link>
           <Link to="/admin/whatsapp" className="underline">
