@@ -187,6 +187,8 @@ export function MobilePublicationEditor({
   );
   const selectedTikTok = selectedChannels.includes("tiktok");
   const tikTokContext = tikTokConsentContext({
+    environment: connection.tiktokEnvironment,
+    clientKey: connection.tiktokClientKey,
     account:
       connection.creator?.creator_username ||
       connection.creator?.creator_nickname ||
@@ -304,6 +306,8 @@ export function MobilePublicationEditor({
     if (!post || busy || !selectedChannels.length || publishIssue) return;
     const form = textForm();
     form.set("_intent", "publish");
+    form.set("tiktokEnvironment", connection.tiktokEnvironment || "production");
+    form.set("tiktokClientKey", connection.tiktokClientKey || "");
     form.set("mediaId", mediaId);
     if (post.status === "draft") form.set("activateDraft", "on");
     selectedChannels.forEach((channel) => form.append("channel", channel));
@@ -637,6 +641,15 @@ export function MobilePublicationEditor({
               ? SOCIAL_LABELS[activeDialogChannel]
               : "Canal"}
           </DialogTitle>
+          {(activeDialogChannel === "tiktok" ||
+            (dialog === "publish" && selectedTikTok)) && (
+            <p className="text-sm font-semibold">
+              TikTok ·{" "}
+              {connection.tiktokEnvironment === "sandbox"
+                ? "Sandbox"
+                : "Produção"}
+            </p>
+          )}
           <DialogDescription>
             {dialog === "text"
               ? "Escreva uma vez. Este texto será a base para todos os canais."

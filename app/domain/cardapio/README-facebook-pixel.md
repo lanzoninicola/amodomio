@@ -5,7 +5,7 @@ Este documento descreve a implementação atual do pixel do Facebook para o card
 ## Resumo executivo
 
 - A integração do pixel é específica do `/cardapio`.
-- O admin gerencia múltiplas configurações em `/admin/marketing/facebook-pixel`.
+- O admin gerencia múltiplas configurações em `/admin/marketing/integracoes/facebook-pixel`.
 - O modelo é híbrido:
   - configuração principal por rota;
   - eventos dinâmicos em tabela filha.

@@ -1448,6 +1448,10 @@ export default function AdminItemCostSheetCustosTab() {
                       line.type === "item" && line.refId
                         ? `/admin/items/${line.refId}/main`
                         : null;
+                    const sheetHref =
+                      line.type === "recipeSheet" && line.refId
+                        ? `/admin/item-cost-sheets/${line.refId}/custos`
+                        : null;
                     const lineFormId = `line-form-${line.id}`;
 
                     return (
@@ -1490,7 +1494,7 @@ export default function AdminItemCostSheetCustosTab() {
                               <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                                 Nome
                               </label>
-                              {recipeHref || itemHref ? (
+                              {recipeHref || itemHref || sheetHref ? (
                                 <>
                                   <input
                                     type="hidden"
@@ -1498,14 +1502,16 @@ export default function AdminItemCostSheetCustosTab() {
                                     value={line.name}
                                   />
                                   <Link
-                                    to={recipeHref || itemHref || "#"}
+                                    to={recipeHref || itemHref || sheetHref || "#"}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="flex h-9 w-full items-center rounded-lg border border-slate-100 bg-slate-50 px-3 text-sm text-slate-700 transition hover:border-blue-200 hover:text-blue-700 hover:underline"
                                     title={
                                       recipeHref
                                         ? "Abrir receita em nova aba"
-                                        : "Abrir item em nova aba"
+                                        : sheetHref
+                                          ? "Abrir ficha em nova aba"
+                                          : "Abrir item em nova aba"
                                     }
                                   >
                                     <span className="truncate">

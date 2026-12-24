@@ -60,6 +60,8 @@ export async function loadPublicationConnections(): Promise<ComposerConnections>
   ]);
   return {
     tiktok,
+    tiktokEnvironment: settings.tiktokEnvironment,
+    tiktokClientKey: settings.tiktokKey,
     google,
     creator,
     tiktokError,
@@ -75,7 +77,7 @@ export async function loadPublicationConnections(): Promise<ComposerConnections>
       tiktok: Boolean(
         settings.tiktokKey &&
           settings.tiktokCallback &&
-          process.env.TIKTOK_CLIENT_SECRET &&
+          process.env[settings.tiktokSecretName || "TIKTOK_CLIENT_SECRET"] &&
           process.env.SOCIAL_TOKEN_ENCRYPTION_SECRET
       ),
       google: Boolean(
@@ -197,7 +199,23 @@ export async function actOnPublicationEditor({
       });
     }
     if (intent !== "publish") throw new Error("Operação inválida.");
+    let tiktokContext;
+    if (form.getAll("channel").includes("tiktok")) {
+      const settings = await getSocialSettings();
+      if (
+        form.get("tiktokEnvironment") !== settings.tiktokEnvironment ||
+        form.get("tiktokClientKey") !== settings.tiktokKey
+      )
+        throw new Error(
+          "A configuração do TikTok mudou. Atualize a página e confirme novamente o ambiente e a conta."
+        );
+      tiktokContext = {
+        environment: settings.tiktokEnvironment,
+        clientId: settings.tiktokKey,
+      };
+    }
     const results = await distributePost({
+      tiktokContext,
       postId,
       mediaId: String(form.get("mediaId") || ""),
       googleMediaId: String(form.get("googleMediaId") || ""),

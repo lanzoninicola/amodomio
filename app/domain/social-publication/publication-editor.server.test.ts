@@ -35,7 +35,10 @@ vi.mock("~/domain/whatsapp/whatsapp-provider.server", () => ({
   getWhatsappConnection: vi.fn(async () => null),
 }));
 vi.mock("~/domain/social-publication/social-settings.server", () => ({
-  getSocialSettings: vi.fn(async () => ({})),
+  getSocialSettings: vi.fn(async () => ({
+    tiktokEnvironment: "production",
+    tiktokKey: "public-key",
+  })),
 }));
 vi.mock("~/domain/security/origin.server", () => ({
   isAllowedRequestOrigin: mocks.allowed,
@@ -49,6 +52,8 @@ import {
 } from "./publication-editor.server";
 function submit(values: Record<string, string>, channels: string[] = []) {
   const form = new FormData();
+  form.set("tiktokEnvironment", "production");
+  form.set("tiktokClientKey", "public-key");
   Object.entries(values).forEach(([key, value]) => form.set(key, value));
   channels.forEach((channel) => form.append("channel", channel));
   return actOnPublicationEditor({
@@ -170,4 +175,16 @@ describe("operações compartilhadas no editor mobile", () => {
     expect(mocks.admin).toHaveBeenCalled();
     expect(mocks.distribute).not.toHaveBeenCalled();
   });
+});
+
+it("bloqueia envio quando o ambiente mudou desde a confirmação", async () => {
+  const response = await submit(
+    { _intent: "publish", tiktokEnvironment: "sandbox" },
+    ["tiktok"]
+  );
+  expect(response.status).toBe(400);
+  expect((await response.json()).message).toContain(
+    "configuração do TikTok mudou"
+  );
+  expect(mocks.distribute).not.toHaveBeenCalled();
 });

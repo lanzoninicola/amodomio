@@ -1,3 +1,4 @@
+import { INTEGRATION_PAGES } from "~/domain/social-publication/channel-integrations.shared";
 import WEBSITE_LINKS from "./website-links";
 import { WebsiteNavigationConfig } from "../types/navigation-types";
 import { House, Shield } from "lucide-react";
@@ -564,14 +565,27 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
           href: "/admin/producao/ordens",
           items: [],
           disabled: false,
-          tags: ["producao", "ordem", "op", "panificacao", "receita", "preparacao"],
+          tags: [
+            "producao",
+            "ordem",
+            "op",
+            "panificacao",
+            "receita",
+            "preparacao",
+          ],
         },
         {
           title: "Etiquetas de manipulação",
           href: "/admin/etiquetas",
           items: [],
           disabled: false,
-          tags: ["etiquetas", "validade", "manipulacao", "fracionamento", "alimentos"],
+          tags: [
+            "etiquetas",
+            "validade",
+            "manipulacao",
+            "fracionamento",
+            "alimentos",
+          ],
         },
         {
           title: "Programação Diaria",
@@ -603,7 +617,13 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
               href: "/admin/producao/substituir-insumo",
               items: [],
               disabled: false,
-              tags: ["insumo", "substituir", "receita", "composicao", "variacao"],
+              tags: [
+                "insumo",
+                "substituir",
+                "receita",
+                "composicao",
+                "variacao",
+              ],
             },
             {
               title: "Publicados sem receita",
@@ -986,14 +1006,32 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
           href: "/admin/suitable-api",
           items: [],
           disabled: false,
-          tags: ["suitable", "api", "webhook", "cardapio", "integracao", "pausar"],
+          tags: [
+            "suitable",
+            "api",
+            "webhook",
+            "cardapio",
+            "integracao",
+            "pausar",
+          ],
         },
         {
           title: "WhatsApp",
           href: "/admin/whatsapp",
           items: [],
           disabled: false,
-          tags: ["whatsapp", "integracao", "provider", "zapi", "wuzapi", "envios", "conexao", "contatos", "testes", "webhooks"],
+          tags: [
+            "whatsapp",
+            "integracao",
+            "provider",
+            "zapi",
+            "wuzapi",
+            "envios",
+            "conexao",
+            "contatos",
+            "testes",
+            "webhooks",
+          ],
         },
       ],
     },
@@ -1093,26 +1131,17 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
           tags: ["whatsapp", "status", "marketing", "story", "divulgacao"],
         },
         {
-          title: "Configurações",
-          href: "",
-          items: [
-            {
-              title: "Pixel Facebook",
-              href: "/admin/marketing/facebook-pixel",
-              items: [],
-              disabled: false,
-              tags: ["pixel", "facebook", "ads", "tracking", "meta"],
-            },
-            {
-              title: "Instagram",
-              href: "/admin/marketing/instagram",
-              items: [],
-              disabled: false,
-              tags: ["instagram", "story", "meta", "marketing", "publicacao"],
-            },
-          ],
+          title: "Integrações",
+          href: "/admin/marketing/integracoes",
+          items: INTEGRATION_PAGES.map((channel) => ({
+            title: channel.title,
+            href: channel.path,
+            items: [],
+            disabled: false,
+            tags: ["integracao", "marketing", channel.id],
+          })),
           disabled: false,
-          tags: ["configuracao", "integracao", "meta", "marketing"],
+          tags: ["integracoes", "integracao", "canais", "meta", "marketing"],
         },
         {
           title: "Relatórios",

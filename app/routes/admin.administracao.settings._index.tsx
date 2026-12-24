@@ -1,5 +1,11 @@
-import { ensureSocialSettings } from "~/domain/social-publication/social-settings.server";
-import { ensureWhatsappProviderSetting, parseWhatsappProvider } from "~/domain/whatsapp/whatsapp-settings.server";
+import {
+  ensureSocialSettings,
+  parseTikTokEnvironment,
+} from "~/domain/social-publication/social-settings.server";
+import {
+  ensureWhatsappProviderSetting,
+  parseWhatsappProvider,
+} from "~/domain/whatsapp/whatsapp-settings.server";
 import { ensureKdsWhatsappSetting } from "~/domain/kds/whatsapp-settings.server";
 import type {
   ActionFunctionArgs,
@@ -530,9 +536,22 @@ export async function action({ request }: ActionFunctionArgs) {
         if (!name) fieldError.name = "Obrigatorio";
         if (!type) fieldError.type = "Obrigatorio";
         validateServerPresetsSetting(context, name, type, value, fieldError);
+        if (context === "marketing-social" && name === "tiktok.environment") {
+          if (type !== "string") fieldError.type = "Use o tipo string.";
+          try {
+            parseTikTokEnvironment(value);
+          } catch {
+            fieldError.value = "Use production ou sandbox.";
+          }
+        }
         if (context === "whatsapp" && name === "provider") {
-          if (type !== "string") fieldError.type = "Use o tipo string para o provider WhatsApp.";
-          try { parseWhatsappProvider(value); } catch { fieldError.value = "Use zapi ou wuzapi."; }
+          if (type !== "string")
+            fieldError.type = "Use o tipo string para o provider WhatsApp.";
+          try {
+            parseWhatsappProvider(value);
+          } catch {
+            fieldError.value = "Use zapi ou wuzapi.";
+          }
         }
 
         if (Object.keys(fieldError).length) {
@@ -583,9 +602,22 @@ export async function action({ request }: ActionFunctionArgs) {
         if (!name) fieldError.name = "Obrigatorio";
         if (!type) fieldError.type = "Obrigatorio";
         validateServerPresetsSetting(context, name, type, value, fieldError);
+        if (context === "marketing-social" && name === "tiktok.environment") {
+          if (type !== "string") fieldError.type = "Use o tipo string.";
+          try {
+            parseTikTokEnvironment(value);
+          } catch {
+            fieldError.value = "Use production ou sandbox.";
+          }
+        }
         if (context === "whatsapp" && name === "provider") {
-          if (type !== "string") fieldError.type = "Use o tipo string para o provider WhatsApp.";
-          try { parseWhatsappProvider(value); } catch { fieldError.value = "Use zapi ou wuzapi."; }
+          if (type !== "string")
+            fieldError.type = "Use o tipo string para o provider WhatsApp.";
+          try {
+            parseWhatsappProvider(value);
+          } catch {
+            fieldError.value = "Use zapi ou wuzapi.";
+          }
         }
 
         if (Object.keys(fieldError).length) {

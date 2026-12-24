@@ -169,14 +169,16 @@ describe("distribuição de uma publicação", () => {
       expect.objectContaining({ id: "cover" }),
       input.title,
       input.caption,
-      input.options
+      input.options,
+      undefined
     );
     expect(mocks.submit).toHaveBeenCalledWith(
       "youtube-shorts",
       expect.objectContaining({ id: "video" }),
       input.title,
       input.caption,
-      input.options
+      input.options,
+      undefined
     );
   });
   it("não duplica canais nem reenvia canais já confirmados", async () => {
