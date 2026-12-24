@@ -18,6 +18,9 @@ if [ -n "$(git status --porcelain)" ]; then
   git commit -m "${DEPLOY_COMMIT_MESSAGE:-chore: save pending changes before deploy}"
 fi
 
+echo "Enviando master para origin..."
+git push origin master
+
 restore() { git checkout master >/dev/null 2>&1 || true; }
 trap restore EXIT
 
