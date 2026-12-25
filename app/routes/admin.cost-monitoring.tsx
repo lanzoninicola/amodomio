@@ -91,6 +91,12 @@ export default function AdminCostMonitoringRoute() {
         </p>
         <div className="flex flex-wrap gap-3 pt-1 text-sm text-slate-500">
           <Link
+            to="/admin/weekly-cost-review"
+            className="hover:text-slate-950"
+          >
+            Revisão semanal
+          </Link>
+          <Link
             to="/admin/cost-impact"
             className="hover:text-slate-950"
           >

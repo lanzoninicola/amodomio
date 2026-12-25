@@ -1,0 +1,143 @@
+import prisma from "~/lib/prisma/client.server";
+import { recalcItemCostSheetTotals } from "./item-cost-sheet-recalc.server";
+import { syncMenuItemCostsForItems } from "./menu-item-cost-sync.server";
+import { runWeeklyStage } from "./weekly-cost-delivery.server";
+import { weeklyCostPeriod } from "./weekly-cost-review.server";
+
+type Sheet = {
+  id: string;
+  baseItemCostSheetId: string | null;
+  itemId: string;
+  isActive: boolean;
+};
+type Component = {
+  itemCostSheetId: string;
+  type: string;
+  refId: string | null;
+};
+
+export function orderWeeklyCostSheets(
+  sheets: Sheet[],
+  components: Component[]
+) {
+  const byId = new Map(sheets.map((sheet) => [sheet.id, sheet]));
+  const roots = sheets.filter(
+    (sheet) =>
+      !sheet.baseItemCostSheetId &&
+      sheets.some(
+        (candidate) =>
+          candidate.isActive &&
+          (candidate.id === sheet.id ||
+            candidate.baseItemCostSheetId === sheet.id)
+      )
+  );
+  const rootIds = new Set(roots.map((sheet) => sheet.id));
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const ordered: string[] = [];
+  function visit(id: string) {
+    if (visited.has(id)) return;
+    if (visiting.has(id)) throw new Error("Circular cost sheet dependency");
+    visiting.add(id);
+    for (const component of components.filter(
+      (row) => row.itemCostSheetId === id
+    )) {
+      if (component.type === "recipeSheet" && component.refId) {
+        const dependency = byId.get(component.refId);
+        const root = dependency?.baseItemCostSheetId || dependency?.id;
+        if (!root || !rootIds.has(root))
+          throw new Error("Inactive or missing linked cost sheet");
+        visit(root);
+      }
+      if (component.type === "item" && component.refId) {
+        for (const dependency of roots.filter(
+          (root) => root.itemId === component.refId
+        ))
+          visit(dependency.id);
+      }
+    }
+    visiting.delete(id);
+    visited.add(id);
+    ordered.push(id);
+  }
+  for (const root of roots) visit(root.id);
+  return ordered;
+}
+
+export async function recalculateWeeklyCostSheets(now = new Date()) {
+  const week = weeklyCostPeriod(now).start.toISOString();
+  const sheets = await prisma.itemCostSheet.findMany({
+    select: {
+      id: true,
+      baseItemCostSheetId: true,
+      itemId: true,
+      isActive: true,
+    },
+  });
+  const components = await prisma.itemCostSheetComponent.findMany({
+    where: { type: { in: ["recipeSheet", "item", "recipe"] } },
+    select: { itemCostSheetId: true, type: true, refId: true },
+  });
+  const recipeIds = components
+    .filter((row) => row.type === "recipe" && row.refId)
+    .map((row) => row.refId!);
+  const ingredients = recipeIds.length
+    ? await prisma.recipeIngredient.findMany({
+        where: { recipeId: { in: recipeIds } },
+        select: { recipeId: true, ingredientItemId: true },
+      })
+    : [];
+  for (const component of [...components]) {
+    if (component.type !== "recipe") continue;
+    for (const ingredient of ingredients.filter(
+      (row) => row.recipeId === component.refId
+    )) {
+      if (ingredient.ingredientItemId)
+        components.push({
+          itemCostSheetId: component.itemCostSheetId,
+          type: "item",
+          refId: ingredient.ingredientItemId,
+        });
+    }
+  }
+  // Validate the complete dependency ordering before making any write.
+  const roots = orderWeeklyCostSheets(sheets, components);
+  let updatedSheets = 0;
+  let publishedSnapshots = 0;
+  for (const root of roots) {
+    const result = await runWeeklyStage(
+      `${week}:recalculate:${root}`,
+      async () => {
+        const recalculated = await prisma.$transaction(
+          (tx) =>
+            recalcItemCostSheetTotals(tx, root, { strictDependencies: true }),
+          { maxWait: 10_000, timeout: 60_000 }
+        );
+        return {
+          updatedSheets: recalculated.updatedSheets,
+          publishedSnapshots: recalculated.publishedSnapshots ?? 0,
+        };
+      }
+    );
+    updatedSheets += Number(result.updatedSheets);
+    publishedSnapshots += Number(result.publishedSnapshots);
+  }
+  const sync = await runWeeklyStage(`${week}:sync`, async () => {
+    const result = await syncMenuItemCostsForItems({
+      db: prisma,
+      itemIds: [
+        ...new Set(
+          sheets.filter((sheet) => sheet.isActive).map((sheet) => sheet.itemId)
+        ),
+      ],
+      updatedBy: "system:weekly-cost-review",
+    });
+    return { updatedProducts: result.updatedMenuItems.length };
+  });
+  return {
+    rootSheets: roots.length,
+    updatedSheets,
+    publishedSnapshots,
+    updatedProducts: Number(sync.updatedProducts),
+  };
+}

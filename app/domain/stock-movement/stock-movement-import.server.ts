@@ -2050,6 +2050,7 @@ export async function reconcileStockMovementImportBatchSuppliersFromFile(params:
 
 async function recomputeBatchLines(batchId: string) {
   const db = prismaClient as any;
+  await reconcileAppliedStockMovementImportLines(batchId);
   await ensureSyntheticInvoiceNumbersForVisionBatch(batchId);
   const [lines, lookup] = await Promise.all([
     db.stockMovementImportBatchLine.findMany({
@@ -2354,6 +2355,9 @@ export async function mapBatchLinesToItem(params: {
   }
 
   const lines = await db.stockMovementImportBatchLine.findMany({ where });
+  if (lines.some((line: any) => line.appliedAt)) {
+    throw new Error("Linha já importada não pode ser remapeada. Edite a movimentação existente.");
+  }
   for (const line of lines) {
     const conv = await resolveConversionForLine(
       { ...line, mappedItemId: item.id },
@@ -2458,6 +2462,25 @@ export async function reapplyAliasesToAllPendingBatches() {
   return batches.length;
 }
 
+export async function reconcileAppliedStockMovementImportLines(batchId: string) {
+  // Existing movements are authoritative: remapping must never make an
+  // applied line appear ready for a second import.
+  return (prismaClient as any).stockMovementImportBatchLine.updateMany({
+    where: {
+      batchId,
+      appliedAt: { not: null },
+      StockMovements: { some: { importBatchId: batchId, deletedAt: null } },
+      OR: [{ status: { not: "imported" } }, { rolledBackAt: { not: null } }],
+    },
+    data: {
+      status: "imported",
+      rolledBackAt: null,
+      errorCode: null,
+      errorMessage: null,
+    },
+  });
+}
+
 export async function refreshStockMovementImportBatchMappings(batchId: string) {
   const db = prismaClient as any;
   const normalizedBatchId = str(batchId);
@@ -2467,6 +2490,7 @@ export async function refreshStockMovementImportBatchMappings(batchId: string) {
   )
     return 0;
 
+  await reconcileAppliedStockMovementImportLines(normalizedBatchId);
   const pendingLinesToRecompute = await db.stockMovementImportBatchLine.count({
     where: {
       batchId: normalizedBatchId,

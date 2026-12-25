@@ -28,6 +28,15 @@ describe("WhatsApp provider dispatch", () => {
     await expect(whatsappRequest("POST", "/instances/test/token/test/send-text", { phone: "5511", message: "Teste" }, { provider: "zapi" })).resolves.toEqual({ messageId: "z" });
     expect(mocks.provider).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled();
   });
+  it("sends the weekly UTF-8 document with the WuzAPI contract", async () => {
+    fetchMock.mockResolvedValueOnce(connected()).mockResolvedValueOnce(reply({ success: true, data: { Id: "doc" } }));
+    await whatsappRequest("POST", "/instances/test/token/test/send-document/txt", {
+      phone: "554699052049", document: "data:text/plain;base64,dGVzdA==", fileName: "custos.txt",
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe("https://wuzapi.test/chat/send/document");
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ Phone: "554699052049", Document: "data:text/plain;base64,dGVzdA==", FileName: "custos.txt", MimeType: "text/plain" });
+    expect(mocks.zapi).not.toHaveBeenCalled();
+  });
   it("preserves Z-API requests", async () => {
     mocks.provider.mockResolvedValue("zapi"); mocks.zapi.mockResolvedValue({ messageId: "z" });
     await expect(send()).resolves.toEqual({ messageId: "z" }); expect(fetchMock).not.toHaveBeenCalled();

@@ -309,7 +309,8 @@ export async function getItemCostSheetSnapshot(
 
 export async function recalcItemCostSheetTotals(
   db: any,
-  itemCostSheetId: string
+  itemCostSheetId: string,
+  options?: { strictDependencies?: boolean }
 ) {
   const sheet = await db.itemCostSheet.findUnique({
     where: { id: itemCostSheetId },
@@ -434,7 +435,8 @@ export async function recalcItemCostSheetTotals(
             },
           });
         }
-      } catch {
+      } catch (error) {
+        if (options?.strictDependencies) throw error;
         // Keep previous values if the dependency is unavailable.
       }
     }

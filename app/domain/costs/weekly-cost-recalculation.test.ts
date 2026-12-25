@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const m = vi.hoisted(() => ({
+  sheets: vi.fn(),
+  components: vi.fn(),
+  recalc: vi.fn(),
+  sync: vi.fn(),
+  transaction: vi.fn(),
+  stage: vi.fn(),
+}));
+vi.mock("~/lib/prisma/client.server", () => ({
+  default: {
+    itemCostSheet: { findMany: m.sheets },
+    itemCostSheetComponent: { findMany: m.components },
+    $transaction: m.transaction,
+  },
+}));
+vi.mock("./item-cost-sheet-recalc.server", () => ({
+  recalcItemCostSheetTotals: m.recalc,
+}));
+vi.mock("./menu-item-cost-sync.server", () => ({
+  syncMenuItemCostsForItems: m.sync,
+}));
+vi.mock("./weekly-cost-delivery.server", () => ({ runWeeklyStage: m.stage }));
+import {
+  orderWeeklyCostSheets,
+  recalculateWeeklyCostSheets,
+} from "./weekly-cost-recalculation.server";
+const sheets = [
+  { id: "pizza", itemId: "i1", isActive: true, baseItemCostSheetId: null },
+  { id: "sauce", itemId: "i2", isActive: true, baseItemCostSheetId: null },
+  { id: "old", itemId: "i1", isActive: false, baseItemCostSheetId: null },
+];
+describe("weekly sheet recalculation", () => {
+  beforeEach(() => vi.resetAllMocks());
+  it("orders linked preparations before products and skips inactive roots", () => {
+    expect(
+      orderWeeklyCostSheets(sheets, [
+        { itemCostSheetId: "pizza", type: "recipeSheet", refId: "sauce" },
+      ])
+    ).toEqual(["sauce", "pizza"]);
+  });
+  it("also orders item references to semi-finished preparations", () => {
+    expect(
+      orderWeeklyCostSheets(sheets, [
+        { itemCostSheetId: "pizza", type: "item", refId: "i2" },
+      ])
+    ).toEqual(["sauce", "pizza"]);
+  });
+  it("fails cycles and missing dependencies before writes", () => {
+    expect(() =>
+      orderWeeklyCostSheets(sheets, [
+        { itemCostSheetId: "pizza", type: "recipeSheet", refId: "sauce" },
+        { itemCostSheetId: "sauce", type: "recipeSheet", refId: "pizza" },
+      ])
+    ).toThrow("Circular");
+    expect(() =>
+      orderWeeklyCostSheets(sheets, [
+        { itemCostSheetId: "pizza", type: "recipeSheet", refId: "missing" },
+      ])
+    ).toThrow("missing");
+  });
+  it("recalculates groups transactionally with strict dependencies, then syncs costs", async () => {
+    m.sheets.mockResolvedValue(sheets);
+    m.components.mockResolvedValue([]);
+    m.stage.mockImplementation((_key, work) => work());
+    m.transaction.mockImplementation((work) => work("tx"));
+    m.recalc.mockResolvedValue({ updatedSheets: 3, publishedSnapshots: 2 });
+    m.sync.mockResolvedValue({ updatedMenuItems: ["m1"] });
+    expect(await recalculateWeeklyCostSheets()).toEqual({
+      rootSheets: 2,
+      updatedSheets: 6,
+      publishedSnapshots: 4,
+      updatedProducts: 1,
+    });
+    expect(m.recalc).toHaveBeenCalledWith("tx", "pizza", {
+      strictDependencies: true,
+    });
+    expect(m.sync.mock.calls[0][0].itemIds).toEqual(["i1", "i2"]);
+  });
+});

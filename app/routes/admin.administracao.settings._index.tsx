@@ -1,3 +1,4 @@
+import { ensureWeeklyCostReviewSettings } from "~/domain/costs/weekly-cost-review-settings.server";
 import {
   ensureSocialSettings,
   parseTikTokEnvironment,
@@ -496,6 +497,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   await ensureWhatsappProviderSetting();
   await ensureLabelingSettings();
   await ensureSocialSettings();
+  await ensureWeeklyCostReviewSettings();
 
   const settings = await prismaClient.setting.findMany({
     where,

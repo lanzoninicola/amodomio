@@ -373,6 +373,13 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
           href: "",
           items: [
             {
+              title: "Revisão semanal de custos",
+              href: "/admin/weekly-cost-review",
+              items: [],
+              disabled: false,
+              tags: ["semanal", "whatsapp", "insumos", "tendencias"],
+            },
+            {
               title: "Consulta de custo",
               href: "/admin/cost-monitoring",
               items: [],
