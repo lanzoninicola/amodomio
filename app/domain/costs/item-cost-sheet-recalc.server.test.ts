@@ -126,6 +126,16 @@ describe("recalcItemCostSheetTotals", () => {
     };
   });
 
+  it("propaga dependência indisponível no job estrito antes de publicar totais", async () => {
+    db.itemCostSheet.findUnique.mockResolvedValue({ id: "root-1", itemVariationId: "var-1", baseItemCostSheetId: null });
+    db.itemCostSheet.findMany.mockResolvedValue([{ id: "root-1", itemVariationId: "var-1" }]);
+    db.itemCostSheetComponent.findMany.mockResolvedValue([{ id: "component", type: "item", refId: "missing", ItemCostSheetVariationComponent: [{ id: "value", itemVariationId: "var-1", quantity: 1 }] }]);
+    db.item.findUnique.mockRejectedValue(new Error("dependency unavailable"));
+    await expect(recalcItemCostSheetTotals(db, "root-1", { strictDependencies: true })).rejects.toThrow("dependency unavailable");
+    expect(db.itemCostSheet.update).not.toHaveBeenCalled();
+    expect(mocks.registerItemCostEvent).not.toHaveBeenCalled();
+  });
+
   it("retorna rootSheetId null quando ficha não existe", async () => {
     db.itemCostSheet.findUnique.mockResolvedValue(null);
 
