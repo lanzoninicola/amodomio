@@ -51,7 +51,9 @@ export function orderWeeklyCostSheets(
       }
       if (component.type === "item" && component.refId) {
         for (const dependency of roots.filter(
-          (root) => root.itemId === component.refId
+          // A purchased ingredient can have a sheet composed from that same
+          // item. Its purchase cost is an input, not a dependency on itself.
+          (root) => root.itemId === component.refId && root.id !== id
         ))
           visit(dependency.id);
       }
