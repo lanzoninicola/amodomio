@@ -3,6 +3,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   find: vi.fn(),
+  reclaim: vi.fn(),
   send: vi.fn(),
   settings: vi.fn(),
 }));
@@ -12,6 +13,7 @@ vi.mock("~/lib/prisma/client.server", () => ({
       create: mocks.create,
       update: mocks.update,
       findUniqueOrThrow: mocks.find,
+      updateMany: mocks.reclaim,
     },
   },
 }));
@@ -108,6 +110,31 @@ describe("weekly WhatsApp report", () => {
       "inspect persisted"
     );
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it("reruns a failed stage only when it is retryable", async () => {
+    mocks.create.mockRejectedValue({ code: "P2002" });
+    mocks.find.mockResolvedValue({ payload: { status: "needs-review" } });
+    mocks.reclaim.mockResolvedValue({ count: 1 });
+    const work = vi.fn().mockResolvedValue({ updatedSheets: 1 });
+    await expect(runWeeklyStage("week:text", work)).rejects.toThrow(
+      "incomplete"
+    );
+    expect(
+      await runWeeklyStage("week:recalculate:a", work, { retryable: true })
+    ).toEqual({ updatedSheets: 1 });
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+  it("does not take over a stage that is still running", async () => {
+    mocks.create.mockRejectedValue({ code: "P2002" });
+    mocks.find.mockResolvedValue({
+      payload: { status: "running" },
+      createdAt: new Date(),
+    });
+    const work = vi.fn();
+    await expect(
+      runWeeklyStage("week:recalculate:a", work, { retryable: true })
+    ).rejects.toThrow("incomplete");
+    expect(work).not.toHaveBeenCalled();
   });
   it("marks failed sends for manual review", async () => {
     mocks.send.mockRejectedValue(new Error("timeout"));

@@ -21,7 +21,8 @@ const safeName = (name: string) =>
 
 export function formatWeeklyCostMessage(
   report: Report,
-  recalculatedSheets: number
+  recalculatedSheets: number,
+  failures: WeeklyCostFailure[] = []
 ) {
   const rises = report.items
     .filter((item) => (item.changePercent ?? 0) > 0)
@@ -51,6 +52,17 @@ export function formatWeeklyCostMessage(
       : ["Nenhuma alta com base comparável nesta semana."]),
     "",
     `${recalculatedSheets} fichas/variações recalculadas.`,
+    ...(failures.length
+      ? [
+          `*Atenção: ${failures.length} falha(s) no recálculo. Custos podem estar desatualizados.*`,
+          ...failures
+            .slice(0, 5)
+            .map(
+              ({ step, error }) =>
+                `- ${safeName(step)}: ${safeName(error.replace(/\s+/g, " "))}`
+            ),
+        ]
+      : []),
     `${report.summary.rises} altas e ${report.summary.drops} quedas de pelo menos 5%; ${report.summary.affectedSheets} fichas potencialmente afetadas.`,
     `${
       report.items.filter((item) => item.status === "no-baseline").length
@@ -111,10 +123,16 @@ export function formatWeeklyCostAttachment(report: Report) {
   ].join("\n");
 }
 
-// A persistent claim is made before any provider call. Unknown outcomes require manual review.
+const STALE_CLAIM_MS = 15 * 60_000;
+
+export type WeeklyCostFailure = { step: string; error: string };
+
+// A persistent claim is made before any provider call. Unknown outcomes require
+// manual review, except for stages marked retryable (safe to run twice).
 export async function runWeeklyStage(
   key: string,
-  work: () => Promise<Record<string, string | number>>
+  work: () => Promise<Record<string, string | number>>,
+  { retryable = false } = {}
 ) {
   const id = `weekly-cost:${createHash("sha256").update(key).digest("hex")}`;
   try {
@@ -132,11 +150,33 @@ export async function runWeeklyStage(
     const payload = existing.payload as {
       status?: string;
       result?: Record<string, string | number>;
+      claimedAt?: string;
     };
     if (payload.status === "completed") return payload.result!;
-    throw new Error(
-      "Weekly stage incomplete; inspect persisted execution before retrying"
-    );
+    const abandoned =
+      payload.status === "needs-review" ||
+      Date.now() - +new Date(payload.claimedAt ?? existing.createdAt) >
+        STALE_CLAIM_MS;
+    // Compare-and-swap on the old payload: only one concurrent job can reclaim.
+    const reclaimed =
+      retryable &&
+      abandoned &&
+      (
+        await prisma.wppEvent.updateMany({
+          where: { id, payload: { equals: existing.payload! } },
+          data: {
+            payload: {
+              key,
+              status: "running",
+              claimedAt: new Date().toISOString(),
+            },
+          },
+        })
+      ).count === 1;
+    if (!reclaimed)
+      throw new Error(
+        `Weekly stage incomplete (${key}); inspect persisted execution before retrying`
+      );
   }
   try {
     const result = await work();
@@ -149,7 +189,13 @@ export async function runWeeklyStage(
     await prisma.wppEvent
       .update({
         where: { id },
-        data: { payload: { key, status: "needs-review" } },
+        data: {
+          payload: {
+            key,
+            status: "needs-review",
+            error: String(error).slice(0, 500),
+          },
+        },
       })
       .catch(() => {});
     throw error;
@@ -158,7 +204,8 @@ export async function runWeeklyStage(
 
 export async function deliverWeeklyCostReview(
   report: Report,
-  recalculatedSheets: number
+  recalculatedSheets: number,
+  failures: WeeklyCostFailure[] = []
 ) {
   const settings = await getWeeklyCostReviewSettings();
   if (!settings.enabled) return { status: "disabled", attachment: false };
@@ -172,7 +219,7 @@ export async function deliverWeeklyCostReview(
   await runWeeklyStage(`${key}:text`, async () => {
     const result = await wuzapiOperation("POST", "send-text", {
       phone,
-      message: formatWeeklyCostMessage(report, recalculatedSheets),
+      message: formatWeeklyCostMessage(report, recalculatedSheets, failures),
     });
     return {
       messageId: String(result.messageId || ""),

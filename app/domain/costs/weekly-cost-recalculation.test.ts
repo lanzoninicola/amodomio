@@ -83,10 +83,27 @@ describe("weekly sheet recalculation", () => {
       updatedSheets: 6,
       publishedSnapshots: 4,
       updatedProducts: 1,
+      failures: [],
     });
     expect(m.recalc).toHaveBeenCalledWith("tx", "pizza", {
       strictDependencies: true,
     });
     expect(m.sync.mock.calls[0][0].itemIds).toEqual(["i1", "i2"]);
+  });
+  it("keeps going and reports when one sheet fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    m.sheets.mockResolvedValue(sheets);
+    m.components.mockResolvedValue([]);
+    m.stage.mockImplementation((_key, work) => work());
+    m.transaction.mockImplementation((work) => work("tx"));
+    m.recalc
+      .mockRejectedValueOnce(new Error("broken"))
+      .mockResolvedValue({ updatedSheets: 3 });
+    m.sync.mockResolvedValue({ updatedMenuItems: [] });
+    expect(await recalculateWeeklyCostSheets()).toMatchObject({
+      updatedSheets: 3,
+      failures: [{ step: "ficha pizza", error: "broken" }],
+    });
+    expect(m.sync).toHaveBeenCalled();
   });
 });

@@ -38,7 +38,7 @@ describe("weekly scheduled endpoint", () => {
     const order: string[] = [];
     m.recalc.mockImplementation(async () => {
       order.push("recalc");
-      return { updatedSheets: 5 };
+      return { updatedSheets: 5, failures: [] };
     });
     m.report.mockImplementation(async () => {
       order.push("report");
@@ -51,7 +51,7 @@ describe("weekly scheduled endpoint", () => {
     const response = await action(args());
     expect(response.status).toBe(200);
     expect(order).toEqual(["recalc", "report", "delivery"]);
-    expect(m.delivery).toHaveBeenCalledWith(expect.anything(), 5);
+    expect(m.delivery).toHaveBeenCalledWith(expect.anything(), 5, []);
   });
   it("does not send a success summary after recalculation failure", async () => {
     m.recalc.mockRejectedValue(new Error("database error with secret"));

@@ -1,7 +1,10 @@
 import prisma from "~/lib/prisma/client.server";
 import { recalcItemCostSheetTotals } from "./item-cost-sheet-recalc.server";
 import { syncMenuItemCostsForItems } from "./menu-item-cost-sync.server";
-import { runWeeklyStage } from "./weekly-cost-delivery.server";
+import {
+  runWeeklyStage,
+  type WeeklyCostFailure,
+} from "./weekly-cost-delivery.server";
 import { weeklyCostPeriod } from "./weekly-cost-review.server";
 
 type Sheet = {
@@ -102,29 +105,50 @@ export async function recalculateWeeklyCostSheets(now = new Date()) {
         });
     }
   }
-  // Validate the complete dependency ordering before making any write.
-  const roots = orderWeeklyCostSheets(sheets, components);
+  const failures: WeeklyCostFailure[] = [];
+  const fail = (step: string, error: unknown) => {
+    console.error("[weekly-cost-job] Step failed", { step, error });
+    failures.push({
+      step,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  };
+  // Validate the complete dependency ordering before making any write. An
+  // invalid graph skips the recalculation, but costs still sync and report.
+  let roots: string[] = [];
+  try {
+    roots = orderWeeklyCostSheets(sheets, components);
+  } catch (error) {
+    fail("dependências das fichas", error);
+  }
   let updatedSheets = 0;
   let publishedSnapshots = 0;
   for (const root of roots) {
-    const result = await runWeeklyStage(
-      `${week}:recalculate:${root}`,
-      async () => {
-        const recalculated = await prisma.$transaction(
-          (tx) =>
-            recalcItemCostSheetTotals(tx, root, { strictDependencies: true }),
-          { maxWait: 10_000, timeout: 60_000 }
-        );
-        return {
-          updatedSheets: recalculated.updatedSheets,
-          publishedSnapshots: recalculated.publishedSnapshots ?? 0,
-        };
-      }
-    );
-    updatedSheets += Number(result.updatedSheets);
-    publishedSnapshots += Number(result.publishedSnapshots);
+    try {
+      const result = await runWeeklyStage(
+        `${week}:recalculate:${root}`,
+        async () => {
+          const recalculated = await prisma.$transaction(
+            (tx) =>
+              recalcItemCostSheetTotals(tx, root, { strictDependencies: true }),
+            { maxWait: 10_000, timeout: 60_000 }
+          );
+          return {
+            updatedSheets: recalculated.updatedSheets,
+            publishedSnapshots: recalculated.publishedSnapshots ?? 0,
+          };
+        },
+        { retryable: true }
+      );
+      updatedSheets += Number(result.updatedSheets);
+      publishedSnapshots += Number(result.publishedSnapshots);
+    } catch (error) {
+      fail(`ficha ${root}`, error);
+    }
   }
-  const sync = await runWeeklyStage(`${week}:sync`, async () => {
+  // No claim: syncing is safe to repeat and must see sheets fixed on a retry.
+  let updatedProducts = 0;
+  try {
     const result = await syncMenuItemCostsForItems({
       db: prisma,
       itemIds: [
@@ -134,12 +158,15 @@ export async function recalculateWeeklyCostSheets(now = new Date()) {
       ],
       updatedBy: "system:weekly-cost-review",
     });
-    return { updatedProducts: result.updatedMenuItems.length };
-  });
+    updatedProducts = result.updatedMenuItems.length;
+  } catch (error) {
+    fail("sincronização do cardápio", error);
+  }
   return {
     rootSheets: roots.length,
     updatedSheets,
     publishedSnapshots,
-    updatedProducts: Number(sync.updatedProducts),
+    updatedProducts,
+    failures,
   };
 }

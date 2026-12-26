@@ -25,7 +25,8 @@ export async function action({ request }: ActionFunctionArgs) {
     stage = "delivery";
     const delivery = await deliverWeeklyCostReview(
       report,
-      recalculation.updatedSheets
+      recalculation.updatedSheets,
+      recalculation.failures
     );
     return json(
       {
