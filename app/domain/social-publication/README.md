@@ -73,9 +73,9 @@ Os registros são criados pela central ou pela lista genérica em
 | Nome                       | Valor                                                                                     |
 | -------------------------- | ----------------------------------------------------------------------------------------- |
 | `tiktok.client.key`        | Client key do app TikTok                                                                  |
-| `tiktok.callback.url`      | `https://www.amodomio.com.br/auth/social/tiktok/callback`                                 |
+| `tiktok.callback.url`      | `https://zeus.amodomio.com.br/auth/social/tiktok/callback`                                 |
 | `google.client.id`         | Client ID do app OAuth Web do Google                                                      |
-| `google.callback.url`      | `https://www.amodomio.com.br/auth/social/google/callback`                                 |
+| `google.callback.url`      | `https://zeus.amodomio.com.br/auth/social/google/callback`                                 |
 | `google.business.location` | `accounts/ACCOUNT_ID/locations/LOCATION_ID`                                               |
 | `media.allowed.hosts`      | Domínios exatos das mídias, separados por vírgula; usado para baixar vídeo para o YouTube |
 
@@ -179,7 +179,7 @@ Há duas formas de executar a mesma rotina, sem dependências adicionais:
    npm run start:social-worker
    ```
 
-   Configure `SOCIAL_WORKER_BASE_URL=https://www.amodomio.com.br` e a mesma
+   Configure `SOCIAL_WORKER_BASE_URL=https://zeus.amodomio.com.br` e a mesma
    `VITE_REST_API_SECRET_KEY` utilizada pela API existente. O script carrega o
    `.env` local, consulta a API a cada 15 segundos, não sobrepõe consultas e
    encerra com SIGINT/SIGTERM. Use HTTPS ao apontar para servidor remoto.

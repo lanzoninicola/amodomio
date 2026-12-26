@@ -95,7 +95,7 @@ business_management
 Produção:
 
 ```text
-https://www.amodomio.com.br/auth/facebook-business/callback
+https://zeus.amodomio.com.br/auth/facebook-business/callback
 ```
 
 Desenvolvimento local, quando a Meta aceitar localhost:
@@ -139,7 +139,7 @@ https://www.amodomio.com.br/
    **URIs de redirecionamento do OAuth válidos**:
 
 ```text
-https://www.amodomio.com.br/auth/facebook-business/callback
+https://zeus.amodomio.com.br/auth/facebook-business/callback
 ```
 
 5. Opcionalmente, no mesmo painel, configure
@@ -249,7 +249,7 @@ exclusivos do servidor.
 4. Use em produção:
 
 ```env
-META_FACEBOOK_CALLBACK_URL=https://www.amodomio.com.br/auth/facebook-business/callback
+META_FACEBOOK_CALLBACK_URL=https://zeus.amodomio.com.br/auth/facebook-business/callback
 ```
 
 5. Faça um novo deploy depois de salvar ou alterar variáveis.
@@ -500,7 +500,7 @@ Checklist que resolveu em produção:
 1. Confirme no DevTools ou na barra do navegador que o diálogo OAuth usa:
 
 ```text
-redirect_uri=https://www.amodomio.com.br/auth/facebook-business/callback
+redirect_uri=https://zeus.amodomio.com.br/auth/facebook-business/callback
 ```
 
 2. Em **Configurações do app → Básico**, configure e salve:
@@ -521,7 +521,7 @@ somente a origem do site.
 
 ```text
 URIs de redirecionamento do OAuth válidos:
-https://www.amodomio.com.br/auth/facebook-business/callback
+https://zeus.amodomio.com.br/auth/facebook-business/callback
 ```
 
 4. Use o validador da mesma tela com a URL completa do callback.

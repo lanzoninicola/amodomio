@@ -4,7 +4,7 @@ export const STOCK_PHOTO_CHATGPT_PROMPT_SETTING_NAME = "assistente.prompt";
 export const STOCK_PHOTO_CHATGPT_RETURN_URL_SETTING_NAME = "assistente.return-url";
 
 export const DEFAULT_STOCK_PHOTO_CHATGPT_RETURN_URL =
-  "https://www.amodomio.com.br/admin/mobile/entrada-estoque-foto";
+  "https://zeus.amodomio.com.br/admin/mobile/entrada-estoque-foto";
 
 export const DEFAULT_STOCK_PHOTO_CHATGPT_PROMPT_TEMPLATE = [
   "Voce esta lendo foto de cupom fiscal ou nota fiscal de entrada de estoque para o sistema Amodomio.",

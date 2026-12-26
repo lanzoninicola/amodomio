@@ -56,7 +56,7 @@ type ActionData =
   | { ok: false; message: string };
 
 const DEFAULT_CALLBACK_URL =
-  "https://www.amodomio.com.br/auth/facebook-business/callback";
+  "https://zeus.amodomio.com.br/auth/facebook-business/callback";
 const TUNNEL_COMMAND = "cloudflared tunnel --url http://localhost:3000";
 const FACEBOOK_BUSINESS_CALLBACK_PATH = "/auth/facebook-business/callback";
 

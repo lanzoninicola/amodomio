@@ -32,7 +32,7 @@ A lista é configurada no editor genérico de `/admin/administracao/settings`,
 contexto `mobile`, nome `login.servers`, tipo `json`. O registro é criado com os
 dois atalhos padrão ao abrir essa página, sem sobrescrever configurações existentes.
 O valor é uma lista de objetos com `name` e `url`. O app consulta a lista pública
-em `https://www.amodomio.com.br/api/mobile/servers` ao abrir o login, sem enviar
+em `https://zeus.amodomio.com.br/api/mobile/servers` ao abrir o login, sem enviar
 credenciais, e mantém os atalhos padrão se a consulta falhar. Alterar a lista no
 servidor público dispensa um novo APK; a seleção do servidor só é salva após login.
 
@@ -82,7 +82,7 @@ npm ci
 ```
 
 Projeto vinculado: [@amodomio/amodomio](https://expo.dev/accounts/amodomio/projects/amodomio).
-Backend de produção: `https://www.amodomio.com.br`.
+Backend de produção: `https://zeus.amodomio.com.br`.
 
 ### Vincular a conta e o projeto (já realizado; referência para outros ambientes)
 
@@ -100,7 +100,7 @@ Cadastre a URL HTTPS pública do backend no ambiente EAS `production`, usando
 `eas env:create` ou o painel do projeto:
 
 ```bash
-npx eas env:create --environment production --name EXPO_PUBLIC_API_URL --value https://www.amodomio.com.br --visibility plaintext
+npx eas env:create --environment production --name EXPO_PUBLIC_API_URL --value https://zeus.amodomio.com.br --visibility plaintext
 ```
 
 Essa URL é pública e fica embutida no aplicativo. Nunca coloque senhas ou tokens

@@ -35,11 +35,12 @@ ENV NODE_ENV=production PORT=3001
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules node_modules
 COPY --from=build --chown=node:node /app/apps/zeus/build apps/zeus/build
+COPY --from=build --chown=node:node /app/apps/zeus/server.mjs apps/zeus/
 COPY --from=build --chown=node:node /app/scripts/social-publication-worker.mjs scripts/
 COPY --from=build --chown=node:node /app/data data
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/ping').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-# Sem migrações no startup. remix-serve direto, para receber SIGTERM.
-CMD ["node_modules/.bin/remix-serve", "apps/zeus/build/server/index.js"]
+# Sem migrações no startup. node direto, para receber SIGTERM.
+CMD ["node", "apps/zeus/server.mjs"]

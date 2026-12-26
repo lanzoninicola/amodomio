@@ -11,15 +11,15 @@ const definitions = {
   "tiktok.environment": "production",
   "tiktok.sandbox.client.key": "",
   "tiktok.sandbox.callback.url":
-    "https://www.amodomio.com.br/auth/social/tiktok/callback",
+    "https://zeus.amodomio.com.br/auth/social/tiktok/callback",
   "tiktok.app.id": "7719248158596990984",
   "tiktok.sandbox.id": "7721426609613359122",
   "tiktok.client.key": "",
   "tiktok.callback.url":
-    "https://www.amodomio.com.br/auth/social/tiktok/callback",
+    "https://zeus.amodomio.com.br/auth/social/tiktok/callback",
   "google.client.id": "",
   "google.callback.url":
-    "https://www.amodomio.com.br/auth/social/google/callback",
+    "https://zeus.amodomio.com.br/auth/social/google/callback",
   "google.business.location": "",
   "media.allowed.hosts": "",
 };
