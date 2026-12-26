@@ -49,7 +49,7 @@ Os comandos de build não geram Prisma nem executam migrações. Credenciais con
 - [x] 1. Registrar decisões e criar as pastas de destino.
 - [x] 2. Inventariar rotas e dependências imediatas: público, Zeus e compartilhado, incluindo autenticação e endpoints fora de `/admin`. Ver [inventário e exceções](migracao-public-zeus-inventario.md).
 - [x] 3. Configurar entradas e builds independentes e mover as rotas com suas dependências; extrair os módulos compartilhados necessários.
-- [ ] 4. Preparar Docker e processos de tarefas para o Zeus.
+- [x] 4. Preparar Docker e processos de tarefas para o Zeus.
 - [ ] 5. Validar site, cardápio, login, gestão e integrações nos dois ambientes.
 - [ ] 6. Configurar domínios e redirecionamentos e realizar a publicação mediante autorização.
 
@@ -58,11 +58,11 @@ Os comandos de build não geram Prisma nem executam migrações. Credenciais con
 - Criados `apps/zeus/Dockerfile`, `.dockerignore` e `docker-compose.zeus.yml` (web e worker de publicações). Uso no [README do Zeus](../apps/zeus/README.md).
 - Revisão semanal de custos permanece no Scheduler externo.
 - Verificado sem Docker, em cópia limpa: `npm ci`, build do Zeus, remoção das dependências de desenvolvimento, servidor (ping, raiz, login, manifest, asset) e início/encerramento do worker, com banco fictício.
-- Pendente: construir e executar o container, incluindo pacotes `pg_dump`/`ffmpeg` e healthcheck. Validação adiada para o deploy no Dokploy.
+- Validado no Dokploy em 2026-12-26: container em execução, login Google funcionando e worker iniciado sem erros. Backup por `pg_dump` e `ffprobe` não verificados.
 
 ## Próxima execução
 
-Concluir a etapa 4: construir e validar o container com Docker disponível. Não executar migrações automaticamente no startup ou no build da imagem.
+Executar a etapa 5: validar site, cardápio, login, gestão e integrações nos dois ambientes. Não executar `deploy:vercel` antes de concluir a validação.
 Validação completa de integrações e atualização das URLs de mobile/desktop/extensões ficam para a etapa 5; domínio real, configuração final da Vercel, DNS e publicação ficam para a etapa 6.
 Priorizar verificações localizadas, sem subagentes, `tsc` ou deploy.
 
