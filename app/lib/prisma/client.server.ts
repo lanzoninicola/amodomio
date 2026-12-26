@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { attachDatabasePool } from "@vercel/functions";
 
 const env = process.env.NODE_ENV || "production";
 const prismaDatasourceUrl = process.env?.PRISMA_DB_URL;
@@ -38,14 +39,17 @@ const globalForPrisma = globalThis as typeof globalThis & {
 };
 
 function createPrismaClient() {
+  const isVercel = process.env.VERCEL === "1";
   const pool = datasourceUrl
     ? new Pool({
         connectionString: datasourceUrl,
-        max: 5,
-        idleTimeoutMillis: 30_000,
+        max: isVercel ? 2 : 5,
+        idleTimeoutMillis: isVercel ? 5_000 : 30_000,
         connectionTimeoutMillis: 10_000,
+        application_name: `amodomio:${isVercel ? "vercel" : "local"}:${env}`,
       })
     : undefined;
+  if (pool && isVercel) attachDatabasePool(pool);
   const adapter = pool
     ? new PrismaPg(pool, { disposeExternalPool: true })
     : undefined;
@@ -53,9 +57,9 @@ function createPrismaClient() {
   return new AMMPrismaClient({ adapter });
 }
 
-// Vite re-evaluates server modules during HMR; keep the client and its pool alive.
+// Keep one client/pool per process, including production module reloads.
 const prismaClient = globalForPrisma.ammPrismaClient ?? createPrismaClient();
 
-if (env !== "production") globalForPrisma.ammPrismaClient = prismaClient;
+globalForPrisma.ammPrismaClient = prismaClient;
 
 export default prismaClient;
