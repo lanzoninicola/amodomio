@@ -25,8 +25,15 @@ export function formatWeeklyCostMessage(
   failures: WeeklyCostFailure[] = []
 ) {
   const rises = report.items
-    .filter((item) => (item.changePercent ?? 0) > 0)
-    .sort((a, b) => b.changePercent! - a.changePercent!);
+    .map((item) => ({
+      ...item,
+      largestRise: Math.max(
+        item.changePercent ?? 0,
+        item.monthlyChangePercent ?? 0
+      ),
+    }))
+    .filter((item) => item.largestRise > 0)
+    .sort((a, b) => b.largestRise - a.largestRise);
   // One entry per insumo: use its largest increase if multiple purchase variations exist.
   const top = rises
     .filter(
@@ -43,11 +50,21 @@ export function formatWeeklyCostMessage(
     ...(top.length
       ? top.map(
           (item, index) =>
-            `${index + 1}. ${safeName(
-              item.name
-            )}: +${item.changePercent!.toFixed(2)}% (${money(
-              item.baselineAverage
-            )} → ${money(item.recentAverage)}/${item.unit})`
+            `${index + 1}. ${safeName(item.name)}: +${item.largestRise.toFixed(
+              2
+            )}% (${
+              item.largestRise === item.changePercent ? "semana" : "mês"
+            }) | custo ${money(item.recentAverage)}/${item.unit} | semana: ${
+              item.changePercent == null
+                ? "sem base"
+                : `${item.changePercent.toFixed(2)}%`
+            } | mês: ${
+              item.monthlyChangePercent == null
+                ? "sem base"
+                : `${item.monthlyChangePercent.toFixed(2)}%`
+            } | última compra: ${
+              item.lastPurchaseAt ? date(item.lastPurchaseAt) : "sem data"
+            }`
         )
       : ["Nenhuma alta com base comparável nesta semana."]),
     "",
@@ -67,7 +84,7 @@ export function formatWeeklyCostMessage(
     `${
       report.items.filter((item) => item.status === "no-baseline").length
     } variações sem base anterior.`,
-    "Comparei a média semanal com os 28 dias anteriores. Preços de venda aguardam revisão.",
+    "Comparei o último custo conhecido com a semana e o mês anteriores. Sem novas compras, mantive o último custo e sua data. Preços de venda aguardam revisão.",
     ...(report.summary.rises + report.summary.drops > 0
       ? ["Relatório detalhado em anexo (.txt)."]
       : []),
@@ -80,8 +97,8 @@ export function formatWeeklyCostAttachment(report: Report) {
     `Semana: ${date(report.period.start)} a ${date(
       new Date(+report.period.end - 1)
     )}`,
-    "Fonte: entradas importadas de insumos, sem movimentos excluídos. Médias simples por registro, não ponderadas por volume.",
-    "Comparação: semana completa versus 28 dias anteriores. Unidades normalizadas; variações separadas. Limiar de revisão: 5%.",
+    "Fonte: entradas importadas de insumos, sem movimentos excluídos. Último custo válido conhecido em cada referência, sem médias ou estimativas.",
+    "Comparação: último custo no fechamento semanal versus fechamento da semana anterior e mesma data do mês anterior. Sem compra, mantém o último custo válido. Unidades normalizadas; variações separadas. Limiar de revisão: 5% em qualquer horizonte; situação geral pela maior variação absoluta.",
     `Registros excluídos das métricas: ${report.excludedSamples}. Sem base comparável não há percentual calculado.`,
     "Vínculos indicam impacto potencial, não causalidade nem aumento automático do preço de venda.",
     "",
@@ -102,16 +119,29 @@ export function formatWeeklyCostAttachment(report: Report) {
     "",
     ...report.items.flatMap((item) => [
       `${item.name} | variação ${item.variationId} | ${item.status}`,
-      `Base: ${money(item.baselineAverage)} (${
-        item.baselineSamples
-      } registros); semana: ${money(item.recentAverage)} (${
-        item.recentSamples
-      } registros) / ${item.unit}`,
-      `Variação: ${
+      `Último custo: ${money(item.recentAverage)}/${
+        item.unit
+      }; última compra: ${
+        item.lastPurchaseAt ? date(item.lastPurchaseAt) : "sem data"
+      }${item.carriedForward ? "; sem compras na semana" : ""}.`,
+      `Semana anterior: ${money(item.baselineAverage)}; variação: ${
         item.changePercent == null
           ? "sem comparação"
           : `${item.changePercent.toFixed(2)}%`
-      }`,
+      }; compra de referência: ${
+        item.previousWeekPurchaseAt
+          ? date(item.previousWeekPurchaseAt)
+          : "sem histórico"
+      }.`,
+      `Mês anterior: ${money(item.monthlyReferenceCost)}; variação: ${
+        item.monthlyChangePercent == null
+          ? "sem comparação"
+          : `${item.monthlyChangePercent.toFixed(2)}%`
+      }; compra de referência: ${
+        item.previousMonthPurchaseAt
+          ? date(item.previousMonthPurchaseAt)
+          : "sem histórico"
+      }.`,
       `Fichas: ${
         item.affectedSheets
           .map((sheet) => `${sheet.name} [${sheet.id}]`)
@@ -206,7 +236,7 @@ export async function deliverWeeklyCostReview(
   report: Report,
   recalculatedSheets: number,
   failures: WeeklyCostFailure[] = []
-) {
+): Promise<{ status: "disabled" | "accepted"; attachment: boolean }> {
   const settings = await getWeeklyCostReviewSettings();
   if (!settings.enabled) return { status: "disabled", attachment: false };
   if (settings.provider !== "wuzapi")

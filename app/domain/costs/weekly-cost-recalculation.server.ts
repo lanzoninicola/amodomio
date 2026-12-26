@@ -69,11 +69,23 @@ export function orderWeeklyCostSheets(
   return ordered;
 }
 
-export async function recalculateWeeklyCostSheets(now = new Date()) {
+export type WeeklyCostProgress = {
+  phase: "recalculation" | "sync";
+  completed: number;
+  total: number;
+  failed: number;
+  currentSheet: string | null;
+};
+
+export async function recalculateWeeklyCostSheets(
+  now = new Date(),
+  onProgress?: (progress: WeeklyCostProgress) => Promise<void>
+) {
   const week = weeklyCostPeriod(now).start.toISOString();
   const sheets = await prisma.itemCostSheet.findMany({
     select: {
       id: true,
+      name: true,
       baseItemCostSheetId: true,
       itemId: true,
       isActive: true,
@@ -123,7 +135,24 @@ export async function recalculateWeeklyCostSheets(now = new Date()) {
   }
   let updatedSheets = 0;
   let publishedSnapshots = 0;
+  let completed = 0;
+  const progress = (
+    phase: WeeklyCostProgress["phase"],
+    currentSheet: string | null = null
+  ) =>
+    onProgress?.({
+      phase,
+      currentSheet,
+      completed,
+      total: roots.length,
+      failed: failures.length,
+    });
+  await progress("recalculation");
   for (const root of roots) {
+    await progress(
+      "recalculation",
+      sheets.find((sheet) => sheet.id === root)?.name ?? null
+    );
     try {
       const result = await runWeeklyStage(
         `${week}:recalculate:${root}`,
@@ -145,9 +174,12 @@ export async function recalculateWeeklyCostSheets(now = new Date()) {
     } catch (error) {
       fail(`ficha ${root}`, error);
     }
+    completed++;
+    await progress("recalculation");
   }
   // No claim: syncing is safe to repeat and must see sheets fixed on a retry.
   let updatedProducts = 0;
+  await progress("sync");
   try {
     const result = await syncMenuItemCostsForItems({
       db: prisma,

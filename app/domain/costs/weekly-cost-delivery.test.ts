@@ -26,6 +26,7 @@ vi.mock("./weekly-cost-review-settings.server", () => ({
 import {
   deliverWeeklyCostReview,
   formatWeeklyCostMessage,
+  formatWeeklyCostAttachment,
   runWeeklyStage,
 } from "./weekly-cost-delivery.server";
 import type { loadWeeklyCostReview } from "./weekly-cost-review.server";
@@ -66,6 +67,25 @@ describe("weekly WhatsApp report", () => {
     expect(message).toContain("5. Insumo 2: +3.00%");
     expect(message).not.toContain("Insumo 1:");
     expect(message).toContain("12 fichas/variações recalculadas");
+  });
+  it("includes monthly-only increases and the purchase date in the report", () => {
+    const data = report();
+    data.items[0] = {
+      ...data.items[0],
+      changePercent: 0,
+      monthlyChangePercent: 30,
+      monthlyReferenceCost: 8,
+      lastPurchaseAt: "2026-12-10T12:00:00Z",
+      carriedForward: true,
+    };
+    const message = formatWeeklyCostMessage(data, 12);
+    expect(message).toContain("1. Insumo 0: +30.00% (mês)");
+    expect(message).toContain("semana: 0.00% | mês: 30.00%");
+    expect(message).toContain("última compra: 10/12/2026");
+    const attachment = formatWeeklyCostAttachment(data);
+    expect(attachment).toContain("sem compras na semana");
+    expect(attachment).toContain("Mês anterior:");
+    expect(attachment).not.toContain("Médias simples");
   });
   it("sends through WuzAPI and attaches a UTF-8 report for significant changes", async () => {
     expect(await deliverWeeklyCostReview(report(), 12)).toMatchObject({

@@ -1,9 +1,13 @@
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
-import { json } from "@remix-run/node";
+import {
+  json,
+  type ActionFunctionArgs,
+  type LoaderFunctionArgs,
+} from "@remix-run/node";
 import { authorizeWeeklyCostJob } from "~/domain/costs/weekly-cost-job-auth.server";
-import { recalculateWeeklyCostSheets } from "~/domain/costs/weekly-cost-recalculation.server";
-import { loadWeeklyCostReview } from "~/domain/costs/weekly-cost-review.server";
-import { deliverWeeklyCostReview } from "~/domain/costs/weekly-cost-delivery.server";
+import {
+  enqueueWeeklyCostJob,
+  weeklyCostJobLinks,
+} from "~/domain/costs/weekly-cost-run.server";
 
 const headers = { "Cache-Control": "no-store" };
 export function loader(_: LoaderFunctionArgs) {
@@ -16,37 +20,30 @@ export async function action({ request }: ActionFunctionArgs) {
   if (request.method !== "POST") return loader({} as LoaderFunctionArgs);
   const denied = authorizeWeeklyCostJob(request);
   if (denied) return denied;
-  let stage = "recalculation";
   try {
-    const now = new Date();
-    const recalculation = await recalculateWeeklyCostSheets(now);
-    stage = "report";
-    const report = await loadWeeklyCostReview(now);
-    stage = "delivery";
-    const delivery = await deliverWeeklyCostReview(
-      report,
-      recalculation.updatedSheets,
-      recalculation.failures
-    );
+    const job = await enqueueWeeklyCostJob();
+    const links = weeklyCostJobLinks(request.url, job.id, job.reportId);
+    const pending = job.status === "queued" || job.status === "running";
     return json(
       {
-        period: report.period,
-        recalculation,
-        summary: report.summary,
-        delivery,
-        reportPath: "/admin/weekly-cost-review",
+        jobId: job.id,
+        status: job.status,
+        accepted: pending,
+        ...links,
+        message: pending
+          ? "Execução aceita. Acompanhe o processamento em trackingUrl."
+          : "Esta semana já possui uma execução registrada. Consulte trackingUrl.",
       },
-      { headers }
+      {
+        status: pending ? 202 : 200,
+        headers: { ...headers, Location: links.trackingUrl },
+      }
     );
   } catch (error) {
-    console.error("[weekly-cost-job] Failed", { stage, error });
+    console.error("[weekly-cost-job] Could not enqueue", error);
     return json(
-      {
-        error:
-          "Weekly job did not complete. Inspect weekly-cost-job events before retrying; previous steps may have completed.",
-        stage,
-      },
-      { status: 500, headers }
+      { error: "Unable to queue weekly cost job" },
+      { status: 503, headers }
     );
   }
 }

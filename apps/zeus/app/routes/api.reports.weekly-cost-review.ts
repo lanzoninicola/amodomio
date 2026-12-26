@@ -4,7 +4,7 @@ import {
   type ActionFunctionArgs,
   type LoaderFunctionArgs,
 } from "@remix-run/node";
-import { loadWeeklyCostReview } from "~/domain/costs/weekly-cost-review.server";
+import { loadLatestWeeklyCostReport } from "~/domain/costs/weekly-cost-report-snapshot.server";
 
 const headers = { "Cache-Control": "no-store" };
 export function loader(_: LoaderFunctionArgs) {
@@ -18,11 +18,23 @@ export async function action({ request }: ActionFunctionArgs) {
   const denied = authorizeWeeklyCostJob(request);
   if (denied) return denied;
   try {
-    const report = await loadWeeklyCostReview();
+    const snapshot = await loadLatestWeeklyCostReport();
+    if (!snapshot)
+      return json(
+        {
+          error: "No saved weekly job report available",
+          reportPath: "/admin/weekly-cost-review",
+        },
+        { status: 404, headers }
+      );
+    const report = snapshot.report;
     // Scheduler stores at most 16 KiB per response. Full detail remains in the admin report.
     return json(
       {
         generatedAt: report.generatedAt,
+        savedAt: snapshot.savedAt,
+        isCurrentPeriod: snapshot.isCurrentPeriod,
+        delivery: snapshot.delivery,
         period: report.period,
         summary: report.summary,
         thresholdPercent: report.thresholdPercent,
@@ -36,6 +48,10 @@ export async function action({ request }: ActionFunctionArgs) {
               name,
               status,
               changePercent,
+              monthlyChangePercent,
+              monthlyReferenceCost,
+              lastPurchaseAt,
+              carriedForward,
               recentAverage,
               baselineAverage,
               unit,
@@ -43,6 +59,10 @@ export async function action({ request }: ActionFunctionArgs) {
               name: name.slice(0, 120),
               status,
               changePercent,
+              monthlyChangePercent,
+              monthlyReferenceCost,
+              lastPurchaseAt,
+              carriedForward,
               recentAverage,
               baselineAverage,
               unit,

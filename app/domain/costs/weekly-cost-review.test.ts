@@ -50,7 +50,7 @@ describe("weekly purchase trends", () => {
       weeklyCostPeriod(new Date("2027-01-04T11:00:00Z")).start.toISOString()
     ).toBe("2026-12-28T03:00:00.000Z");
   });
-  it("normalizes units and compares simple averages in disjoint windows", () => {
+  it("normalizes units and compares last known costs at each cutoff", () => {
     const result = summarizeWeeklyPurchases(
       [purchase(10, "2026-12-10T12:00:00Z"), purchase(12), purchase(14)],
       now
@@ -61,8 +61,8 @@ describe("weekly purchase trends", () => {
       baselineSamples: 1,
       status: "rise",
     });
-    expect(result.items[0].recentAverage).toBeCloseTo(0.013);
-    expect(result.items[0].changePercent).toBeCloseTo(30);
+    expect(result.items[0].recentAverage).toBeCloseTo(0.014);
+    expect(result.items[0].changePercent).toBeCloseTo(40);
   });
   it("does not compare distinct variations or invent a baseline", () => {
     expect(
@@ -72,7 +72,7 @@ describe("weekly purchase trends", () => {
       )
         .items.map((item) => item.status)
         .sort()
-    ).toEqual(["no-baseline", "no-purchases"]);
+    ).toEqual(["no-baseline", "stable"]);
   });
   it("excludes future, zero, invalid conversion and excluded samples", () => {
     const result = summarizeWeeklyPurchases(
@@ -105,6 +105,90 @@ describe("weekly purchase trends", () => {
         .items[0].recentSamples
     ).toBe(1);
   });
+  it("carries forward an old purchase across weeks without new purchases", () => {
+    const item = summarizeWeeklyPurchases(
+      [purchase(117.45, "2026-09-01T12:00:00Z")],
+      now
+    ).items[0];
+    expect(item).toMatchObject({
+      recentAverage: 0.11745,
+      baselineAverage: 0.11745,
+      monthlyReferenceCost: 0.11745,
+      recentSamples: 0,
+      changePercent: 0,
+      monthlyChangePercent: 0,
+      status: "stable",
+      carriedForward: true,
+      lastPurchaseAt: "2026-09-01T12:00:00.000Z",
+    });
+  });
+  it("shows a monthly rise even when the last purchase was before this week", () => {
+    const item = summarizeWeeklyPurchases(
+      [
+        purchase(10, "2026-10-01T12:00:00Z"),
+        purchase(12, "2026-12-10T12:00:00Z"),
+      ],
+      now
+    ).items[0];
+    expect(item.changePercent).toBe(0);
+    expect(item.monthlyChangePercent).toBeCloseTo(20);
+    expect(item).toMatchObject({
+      status: "rise",
+      carriedForward: true,
+      weeklyStatus: "stable",
+      monthlyStatus: "rise",
+    });
+  });
+  it("keeps weekly and monthly trends independent, including opposite directions", () => {
+    const item = summarizeWeeklyPurchases(
+      [
+        purchase(10, "2026-10-01T12:00:00Z"),
+        purchase(15, "2026-12-10T12:00:00Z"),
+        purchase(12),
+      ],
+      now
+    ).items[0];
+    expect(item.changePercent).toBeCloseTo(-20);
+    expect(item.monthlyChangePercent).toBeCloseTo(20);
+    expect(item.weeklyStatus).toBe("drop");
+    expect(item.monthlyStatus).toBe("rise");
+  });
+  it("does not use later, invalid or excluded purchases for historical snapshots", () => {
+    const item = summarizeWeeklyPurchases(
+      [
+        purchase(10, "2026-10-01T12:00:00Z"),
+        purchase(12),
+        {
+          ...purchase(100, "2026-12-24T12:00:00Z"),
+          metadata: { excludeFromMetrics: true },
+        },
+        purchase(99, "2026-12-28T03:00:00Z"),
+        purchase(0, "2026-12-25T12:00:00Z"),
+      ],
+      now
+    ).items[0];
+    expect(item.recentAverage).toBeCloseTo(0.012);
+    expect(item.monthlyReferenceCost).toBeCloseTo(0.01);
+    expect(item.lastPurchaseAt).toBe("2026-12-22T12:00:00.000Z");
+  });
+  it("uses movement date order rather than input order", () => {
+    const item = summarizeWeeklyPurchases(
+      [
+        purchase(14, "2026-12-24T12:00:00Z"),
+        purchase(10, "2026-10-01T12:00:00Z"),
+        purchase(12),
+      ],
+      now
+    ).items[0];
+    expect(item.recentAverage).toBeCloseTo(0.014);
+  });
+  it("clamps the previous month reference at month end", () => {
+    expect(
+      weeklyCostPeriod(
+        new Date("2025-04-01T12:00:00Z")
+      ).monthReference.toISOString()
+    ).toBe("2025-02-28T03:00:00.000Z");
+  });
   it("queries imported live entries and attaches existing impact links", async () => {
     mocks.db.stockMovement.findMany.mockResolvedValue([
       purchase(10, "2026-12-10T12:00:00Z"),
@@ -126,6 +210,9 @@ describe("weekly purchase trends", () => {
       movementType: "import",
       ItemVariation: { deletedAt: null },
     });
+    expect(
+      mocks.db.stockMovement.findMany.mock.calls[0][0].where.OR[0].movementAt
+    ).toEqual({ lt: weeklyCostPeriod(now).end });
     expect(report.summary).toEqual({
       rises: 1,
       drops: 0,

@@ -29,7 +29,9 @@
     "dev:public": "remix vite:dev --config apps/public/vite.config.mjs",
     "dev:zeus": "remix vite:dev --config apps/zeus/vite.config.mjs",
     "build:public": "remix vite:build --config apps/public/vite.config.mjs",
-    "build:zeus": "remix vite:build --config apps/zeus/vite.config.mjs",
+    "build:zeus": "remix vite:build --config apps/zeus/vite.config.mjs && npm run build:weekly-cost-worker",
+    "build:weekly-cost-worker": "node scripts/build-weekly-cost-worker.mjs",
+    "start:weekly-cost-worker": "node apps/zeus/build/worker/weekly-cost-worker.mjs",
     "start:public": "remix-serve ./apps/public/build/server/index.js",
     "start:zeus": "node apps/zeus/server.mjs"
   },

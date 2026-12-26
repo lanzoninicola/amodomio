@@ -1,4 +1,4 @@
-# Zeus no Dokploy: aplicação web e processador de publicações.
+# Zeus no Dokploy: aplicação web e workers persistentes.
 # Variáveis em .env ao lado deste arquivo (no Dokploy, aba Environment).
 services:
   zeus:
@@ -12,6 +12,21 @@ services:
       PORT: "3001"
     expose:
       - "3001"
+    restart: unless-stopped
+
+  weekly-cost-worker:
+    image: amodomio-zeus
+    pull_policy: never
+    command: ["node", "apps/zeus/build/worker/weekly-cost-worker.mjs"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    depends_on:
+      zeus:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    stop_grace_period: 2m
     restart: unless-stopped
 
   social-worker:

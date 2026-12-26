@@ -21,7 +21,19 @@ export function weeklyCostPeriod(now = new Date()) {
       3
     )
   );
+  const monthReference = new Date(end);
+  monthReference.setUTCDate(1);
+  monthReference.setUTCMonth(monthReference.getUTCMonth() - 1);
+  const lastDay = new Date(
+    Date.UTC(
+      monthReference.getUTCFullYear(),
+      monthReference.getUTCMonth() + 1,
+      0
+    )
+  ).getUTCDate();
+  monthReference.setUTCDate(Math.min(end.getUTCDate(), lastDay));
   return {
+    monthReference,
     end,
     start: new Date(+end - 7 * DAY),
     baselineStart: new Date(+end - 35 * DAY),
@@ -58,23 +70,21 @@ export function summarizeWeeklyPurchases(
       variationId: string;
       name: string;
       unit: string;
-      recent: number[];
-      baseline: number[];
+      purchases: { amount: number; at: Date; appliedAt: Date }[];
       excluded: number;
     }
   >();
   let excludedSamples = 0;
   for (const purchase of purchases) {
     const date = purchase.movementAt ?? purchase.appliedAt;
-    if (+date < +period.baselineStart || +date >= +period.end) continue;
+    if (+date >= +period.end) continue;
     const key = `${purchase.itemId}:${purchase.itemVariationId}`;
     const group = groups.get(key) ?? {
       itemId: purchase.itemId,
       variationId: purchase.itemVariationId,
       name: purchase.Item.name,
       unit: purchase.Item.consumptionUm || "",
-      recent: [],
-      baseline: [],
+      purchases: [],
       excluded: 0,
     };
     groups.set(key, group);
@@ -95,28 +105,49 @@ export function summarizeWeeklyPurchases(
       group.excluded++;
       continue;
     }
-    (+date >= +period.start ? group.recent : group.baseline).push(amount);
+    group.purchases.push({ amount, at: date, appliedAt: purchase.appliedAt });
   }
-  const average = (values: number[]) =>
-    values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+  const classify = (change: number | null) =>
+    change == null
+      ? "no-baseline"
+      : change >= WEEKLY_COST_CHANGE_THRESHOLD - 1e-9
+      ? "rise"
+      : change <= -WEEKLY_COST_CHANGE_THRESHOLD + 1e-9
+      ? "drop"
+      : "stable";
   const items = Array.from(groups.values())
     .map((group) => {
-      const recentAverage = average(group.recent);
-      const baselineAverage = average(group.baseline);
+      // Snapshots carry the last valid purchase forward, even across several weeks without purchases.
+      const ordered = group.purchases.sort(
+        (a, b) =>
+          +b.at - +a.at || +b.appliedAt - +a.appliedAt || b.amount - a.amount
+      );
+      const current = ordered[0];
+      const previousWeek = ordered.find(
+        (purchase) => +purchase.at < +period.start
+      );
+      const previousMonth = ordered.find(
+        (purchase) => +purchase.at < +period.monthReference
+      );
+      const recentAverage = current?.amount ?? null;
+      const baselineAverage = previousWeek?.amount ?? null;
+      const monthlyReferenceCost = previousMonth?.amount ?? null;
       const changePercent =
         recentAverage != null && baselineAverage != null
           ? (recentAverage / baselineAverage - 1) * 100
           : null;
+      const monthlyChangePercent =
+        recentAverage != null && monthlyReferenceCost != null
+          ? (recentAverage / monthlyReferenceCost - 1) * 100
+          : null;
+      const weeklyStatus = classify(changePercent);
+      const monthlyStatus = classify(monthlyChangePercent);
+      const reviewChangePercent =
+        [changePercent, monthlyChangePercent]
+          .filter((value): value is number => value != null)
+          .sort((a, b) => Math.abs(b) - Math.abs(a))[0] ?? null;
       const status =
-        recentAverage == null
-          ? "no-purchases"
-          : baselineAverage == null
-          ? "no-baseline"
-          : changePercent! >= WEEKLY_COST_CHANGE_THRESHOLD - 1e-9
-          ? "rise"
-          : changePercent! <= -WEEKLY_COST_CHANGE_THRESHOLD + 1e-9
-          ? "drop"
-          : "stable";
+        current == null ? "no-purchases" : classify(reviewChangePercent);
       return {
         itemId: group.itemId,
         variationId: group.variationId,
@@ -126,13 +157,30 @@ export function summarizeWeeklyPurchases(
         baselineAverage,
         changePercent,
         status,
-        recentSamples: group.recent.length,
-        baselineSamples: group.baseline.length,
+        monthlyReferenceCost,
+        monthlyChangePercent,
+        weeklyStatus,
+        monthlyStatus,
+        reviewChangePercent,
+        lastPurchaseAt: current?.at.toISOString() ?? null,
+        previousWeekPurchaseAt: previousWeek?.at.toISOString() ?? null,
+        previousMonthPurchaseAt: previousMonth?.at.toISOString() ?? null,
+        carriedForward: current != null && +current.at < +period.start,
+        recentSamples: ordered.filter(
+          (purchase) => +purchase.at >= +period.start
+        ).length,
+        baselineSamples: ordered.filter(
+          (purchase) =>
+            +purchase.at < +period.start &&
+            +purchase.at >= +period.baselineStart
+        ).length,
         excludedSamples: group.excluded,
       };
     })
     .sort(
-      (a, b) => Math.abs(b.changePercent ?? 0) - Math.abs(a.changePercent ?? 0)
+      (a, b) =>
+        Math.abs(b.reviewChangePercent ?? 0) -
+        Math.abs(a.reviewChangePercent ?? 0)
     );
   return {
     period,
@@ -145,7 +193,8 @@ export function summarizeWeeklyPurchases(
 export async function loadWeeklyCostReview(now = new Date()) {
   const db = prismaClient;
   const period = weeklyCostPeriod(now);
-  const dateRange = { gte: period.baselineStart, lt: period.end };
+  // Include older purchases so infrequently bought ingredients retain a valid reference.
+  const dateRange = { lt: period.end };
   const purchases = await db.stockMovement.findMany({
     where: {
       deletedAt: null,
