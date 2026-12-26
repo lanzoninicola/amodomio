@@ -1,5 +1,3 @@
-import prismaClient from "./client.server";
-
 /**
  * @param { Promise } promise
  * @param { Object= } errorExt - Additional Information you can pass to the err object
@@ -22,15 +20,13 @@ function tryit<T, U = Error>(
 }
 
 /**
- * This is utilized to encapsulate the function responsible for querying the database and ensuring proper handling in the event of the client closing
+ * Return a query result/error tuple without closing the shared Prisma client.
+ * Concurrent requests and deferred loaders may still be using its pool.
  *
  * @param promise
  * @param errorExt
  * @returns
  */
 export function prismaIt<T, U = Error>(promise: Promise<T>, errorExt?: object) {
-  return tryit(promise, errorExt).finally(async () => {
-    // do something
-    await prismaClient.$disconnect();
-  });
+  return tryit(promise, errorExt);
 }
