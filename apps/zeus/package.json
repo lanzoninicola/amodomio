@@ -1,0 +1,10 @@
+{
+  "name": "@amodomio/zeus",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix ../.. run dev:zeus",
+    "build": "npm --prefix ../.. run build:zeus",
+    "start": "npm --prefix ../.. run start:zeus"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "paths": {
+      "~/routes/*": [
+        "apps/public/app/routes/*"
+      ],
+      "@/routes/*": [
+        "apps/public/app/routes/*"
+      ],
+      "~/*": [
+        "app/*"
+      ],
+      "@/*": [
+        "app/*"
+      ],
+      "@config/*": [
+        "app/config/*"
+      ],
+      "@firestore-model/*": [
+        "app/lib/firestore-model/src/*"
+      ],
+      "@amodomio/server/*": [
+        "packages/server/src/*"
+      ],
+      "@amodomio/database/*": [
+        "packages/database/src/*"
+      ]
+    }
+  }
+}

@@ -1,0 +1,32 @@
+# Zeus no Dokploy: aplicação web e processador de publicações.
+# Variáveis em .env ao lado deste arquivo (no Dokploy, aba Environment).
+services:
+  zeus:
+    image: amodomio-zeus
+    build:
+      context: .
+      dockerfile: apps/zeus/Dockerfile
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+    expose:
+      - "3001"
+    restart: unless-stopped
+
+  social-worker:
+    image: amodomio-zeus
+    pull_policy: never
+    command: ["node", "scripts/social-publication-worker.mjs"]
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      # Mesma rede do zeus: o worker só aceita HTTP em localhost.
+      SOCIAL_WORKER_BASE_URL: http://127.0.0.1:3001
+    network_mode: "service:zeus"
+    depends_on:
+      zeus:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    restart: unless-stopped

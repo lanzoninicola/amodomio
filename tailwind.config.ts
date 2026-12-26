@@ -3,7 +3,7 @@ const { fontFamily } = require("tailwindcss/defaultTheme");
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: ["class"],
-  content: ["./app/**/*.{ts,tsx}", "./app/components/**/*.{ts,tsx}"],
+  content: ["./app/**/*.{ts,tsx}", "./apps/public/app/**/*.{ts,tsx}", "./apps/zeus/app/**/*.{ts,tsx}", "./packages/**/*.{ts,tsx}"],
   theme: {
     container: {
       center: true,

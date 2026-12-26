@@ -6,7 +6,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { createFoodLabel, getLabelingSettings, listLabelingItems, listRecentFoodLabels, markFoodLabelPrint } from "~/domain/labeling/labeling.server";
 import { authenticator } from "~/domain/auth/google.server";
-import { buildEscPosFoodLabel, shelfLifeLabel, type FoodLabelRecord } from "../../shared/labeling/food-label";
+import { buildEscPosFoodLabel, shelfLifeLabel, type FoodLabelRecord } from "../../../../shared/labeling/food-label";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const user = await authenticator.isAuthenticated(request);

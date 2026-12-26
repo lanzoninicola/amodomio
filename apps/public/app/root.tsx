@@ -15,20 +15,20 @@ import {
   useRouteError,
   useLocation,
 } from "@remix-run/react";
-import { Toaster } from "./components/ui/toaster";
+import { Toaster } from "~/components/ui/toaster";
 import stylesheet from "~/tailwind.css?url";
-import GoogleTagManagerScriptTag from "./components/primitives/google-tag-manager/gtm-script";
-import GoogleTagManagerNoScriptTag from "./components/primitives/google-tag-manager/gtm-noscript";
+import GoogleTagManagerScriptTag from "~/components/primitives/google-tag-manager/gtm-script";
+import GoogleTagManagerNoScriptTag from "~/components/primitives/google-tag-manager/gtm-noscript";
 import { Analytics } from "@vercel/analytics/react";
-import { ok } from "./utils/http-response.server";
+import { ok } from "~/utils/http-response.server";
 import { ArrowRight } from "lucide-react";
-import Logo from "./components/primitives/logo/logo";
-import MicrosoftClarityScriptTag from "./components/primitives/ms-clarity/ms-clarity-script";
-import WEBSITE_LINKS from "./domain/website-navigation/links/website-links";
+import Logo from "~/components/primitives/logo/logo";
+import MicrosoftClarityScriptTag from "~/components/primitives/ms-clarity/ms-clarity-script";
+import WEBSITE_LINKS from "~/domain/website-navigation/links/website-links";
 import {
   getErrorMessage,
   isDatabaseConnectivityError,
-} from "./lib/errors/connectivity";
+} from "~/lib/errors/connectivity";
 
 export const meta: MetaFunction = () => {
   return [

@@ -15,6 +15,8 @@ export async function loader({}: LoaderFunctionArgs) {
 }
 
 export async function action({ request }: ActionFunctionArgs) {
+  const { authenticator } = await import("~/domain/auth/google.server");
+  await authenticator.isAuthenticated(request, { failureRedirect: "/login" });
   const form = await request.formData();
   const override = String(form.get("override") || "auto").toLowerCase();
 

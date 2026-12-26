@@ -1,0 +1,10 @@
+{
+  "name": "@amodomio/public",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix ../.. run dev:public",
+    "build": "npm --prefix ../.. run build:public",
+    "start": "npm --prefix ../.. run start:public"
+  }
+}
