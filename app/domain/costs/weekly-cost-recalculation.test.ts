@@ -59,6 +59,18 @@ describe("weekly sheet recalculation", () => {
       ])
     ).toThrow("missing");
   });
+  it("allows a purchased item in its own sheet while ordering its consumers", () => {
+    expect(orderWeeklyCostSheets(sheets, [
+      { itemCostSheetId: "pizza", type: "item", refId: "i2" },
+      { itemCostSheetId: "sauce", type: "item", refId: "i2" },
+    ])).toEqual(["sauce", "pizza"]);
+  });
+  it("still rejects item dependency cycles between distinct sheets", () => {
+    expect(() => orderWeeklyCostSheets(sheets, [
+      { itemCostSheetId: "pizza", type: "item", refId: "i2" },
+      { itemCostSheetId: "sauce", type: "item", refId: "i1" },
+    ])).toThrow("Circular");
+  });
   it("recalculates groups transactionally with strict dependencies, then syncs costs", async () => {
     m.sheets.mockResolvedValue(sheets);
     m.components.mockResolvedValue([]);

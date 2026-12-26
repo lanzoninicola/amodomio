@@ -16,10 +16,13 @@ export async function action({ request }: ActionFunctionArgs) {
   if (request.method !== "POST") return loader({} as LoaderFunctionArgs);
   const denied = authorizeWeeklyCostJob(request);
   if (denied) return denied;
+  let stage = "recalculation";
   try {
     const now = new Date();
     const recalculation = await recalculateWeeklyCostSheets(now);
+    stage = "report";
     const report = await loadWeeklyCostReview(now);
+    stage = "delivery";
     const delivery = await deliverWeeklyCostReview(
       report,
       recalculation.updatedSheets
@@ -34,11 +37,13 @@ export async function action({ request }: ActionFunctionArgs) {
       },
       { headers }
     );
-  } catch {
+  } catch (error) {
+    console.error("[weekly-cost-job] Failed", { stage, error });
     return json(
       {
         error:
           "Weekly job did not complete. Inspect weekly-cost-job events before retrying; previous steps may have completed.",
+        stage,
       },
       { status: 500, headers }
     );
