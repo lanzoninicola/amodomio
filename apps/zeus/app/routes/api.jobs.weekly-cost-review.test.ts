@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ enqueue: vi.fn() }));
+vi.mock("~/lib/prisma/client.server", () => ({ default: {} }));
 vi.mock("~/domain/costs/weekly-cost-run.server", async () => {
   const actual = await vi.importActual<
     typeof import("~/domain/costs/weekly-cost-run.server")

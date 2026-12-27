@@ -12,6 +12,7 @@ await build({
   alias: {
     "~": resolve("app"),
     "@": resolve("app"),
+    "@config": resolve("app/config"),
     "@amodomio/database/client.server": resolve(
       "packages/database/src/client.server.ts"
     ),

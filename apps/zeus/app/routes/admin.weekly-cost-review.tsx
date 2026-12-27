@@ -666,9 +666,8 @@ export default function WeeklyCostReview() {
                     role="status"
                     className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
                   >
-                    Este é o último relatório disponível, de uma semana
-                    anterior. O resultado será atualizado quando o job gerar um
-                    novo relatório.
+                    Este relatório é de uma semana anterior. Consulte a revisão
+                    semanal para verificar o resultado mais recente disponível.
                   </p>
                 )}
                 {snapshot.recalculation.failures.length > 0 && (

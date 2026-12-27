@@ -3,14 +3,14 @@
 ## Decisões
 
 - Manter um único repositório com duas aplicações web independentes.
-- `apps/public`: site público, cardápio e endpoints necessários aos clientes, na Vercel.
+- `apps/public`: site público, cardápio e endpoints necessários aos clientes, no Dokploy.
 - `apps/zeus`: administração no Dokploy, preservando `/admin` e `/admin/*`.
 - Login administrativo, APIs, uploads, callbacks, webhooks e tarefas da gestão pertencem ao Zeus, mesmo quando a URL não começa com `/admin`.
 - Classificar os endpoints por uso antes de movê-los; nem toda rota fora de `/admin` é pública.
 - Manter inicialmente o banco atual compartilhado, uma única sequência de migrações em `prisma/` e um fluxo controlado para aplicá-las.
 - Extrair para `packages/` somente módulos realmente compartilhados, preservando código de servidor fora dos bundles do navegador.
 - Preservar `apps/mobile` e `apps/desktop` e revisar seus endereços de API na etapa de integração.
-- Manter o domínio público atual na Vercel. Usar `zeus.<dominio-atual>` diretamente no Dokploy. O domínio real ainda precisa ser definido.
+- Manter o domínio público atual, transferindo sua hospedagem para o Dokploy. Usar `zeus.<dominio-atual>` diretamente no Dokploy. O domínio real ainda precisa ser definido.
 - Redirecionar acessos antigos de `/admin/*`, preservando caminho e parâmetros, após validar o Zeus.
 - Revisar cookies, callbacks OAuth, URLs de mídia e invalidação de cache antes da troca dos domínios.
 
@@ -63,7 +63,7 @@ Os comandos de build não geram Prisma nem executam migrações. Credenciais con
 ## Próxima execução
 
 Executar a etapa 5: validar site, cardápio, login, gestão e integrações nos dois ambientes. Não executar `deploy:vercel` antes de concluir a validação.
-Validação completa de integrações e atualização das URLs de mobile/desktop/extensões ficam para a etapa 5; domínio real, configuração final da Vercel, DNS e publicação ficam para a etapa 6.
+Validação completa de integrações e atualização das URLs de mobile/desktop/extensões ficam para a etapa 5; domínio real, DNS, retirada da Vercel e publicação ficam para a etapa 6.
 Priorizar verificações localizadas, sem subagentes, `tsc` ou deploy.
 
 ## Validação da etapa 3
@@ -74,3 +74,17 @@ Priorizar verificações localizadas, sem subagentes, `tsc` ou deploy.
 - Doze verificações HTTP locais sobre os builds: pings, página pública, login Zeus, redirecionamentos da raiz Zeus e do atalho antigo do cardápio, ausência de rotas do outro destino e rejeição de escrita pública; escrita de abertura sem sessão redireciona ao login.
 - Os builds emitiram avisos de sourcemaps, CSS calc e divisão de chunks. Nenhum impediu a compilação; não foram tratados por estarem fora do escopo desta etapa.
 - Browser, login Google real, banco de produção, mobile/desktop, callbacks e deploy permanecem sem validação nesta etapa.
+
+## Public no Dokploy (2026-12-27)
+
+O destino do Public também passa a ser o Dokploy, em serviço separado do Zeus.
+Configuração: `apps/public/Dockerfile` e `docker-compose.public.yml`, porta interna 3000.
+O servidor Express confia em um proxy (Traefik) para preservar HTTPS e serve os assets do build.
+A integração de Analytics da Vercel foi removida do Public. Os comandos legados de Vercel permanecem disponíveis durante a transição; não fazem parte do novo deploy.
+O banco continua compartilhado, sem migrações no build ou na inicialização.
+Veja o [procedimento de configuração e troca de DNS](../apps/public/README.md).
+A troca efetiva de DNS e a desativação do projeto Vercel dependem da validação e publicação da etapa 6.
+
+## Branches de publicação
+
+Zeus mantém o deploy automático existente pela `master`; Public acompanha `deploy/public` em serviço independente. Os comandos `deploy:zeus`, `deploy:public` e `deploy:all` enviam commits já revisados, sem commit automático ou force push. Regras e configuração estão no [guia de publicação](deploy-dokploy.md).

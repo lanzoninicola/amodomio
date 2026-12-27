@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { Pool } from "pg";
 import { setTimeout as delay } from "node:timers/promises";
 import prisma from "~/lib/prisma/client.server";

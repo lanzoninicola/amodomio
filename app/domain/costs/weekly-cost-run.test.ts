@@ -66,6 +66,7 @@ beforeEach(() => {
   m.create.mockResolvedValue({});
   m.claim.mockResolvedValue({ count: 1 });
   m.update.mockResolvedValue({});
+  m.record.mockResolvedValue(undefined);
   m.recalc.mockResolvedValue({ updatedSheets: 5, failures: [] });
   m.report.mockResolvedValue({});
   m.save.mockResolvedValue({ id: "saved" });

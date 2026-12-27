@@ -448,14 +448,29 @@ function RecipesIndexContent({ payload }: { payload: RecipesIndexPayload }) {
       </Button>
       <div className="space-y-4 border-b border-slate-200 pb-4">
         <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-slate-600">
             {pagination?.totalItems || 0} receita(s) encontradas.
           </p>
+            <div className="flex flex-wrap items-center gap-5 text-sm text-black">
+              <span className="font-medium">ordenado por nome</span>
+              <span className="text-slate-600">
+                {pagination?.totalItems || 0} no total
+              </span>
+              <span className="text-slate-600">
+                {recipes.length} nesta página
+              </span>
+            </div>
+          </div>
 
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <Form
               method="get"
               ref={formRef}
+              onSubmit={(e) => {
+                e.preventDefault();
+                triggerSubmit({ q: searchTerm });
+              }}
               className="flex flex-1 items-center gap-3 flex-wrap"
             >
               <input type="hidden" name="page" value={pagination?.page || 1} />
@@ -482,18 +497,17 @@ function RecipesIndexContent({ payload }: { payload: RecipesIndexPayload }) {
               <RecipesSearch
                 value={searchTerm}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                  const value = e.target.value;
-                  setSearchTerm(value);
-                  triggerSubmit({ q: value });
+                  setSearchTerm(e.target.value);
                 }}
               />
+              <Button type="submit">Buscar</Button>
               <SearchableSelect
                 value={filterItemId}
                 options={itemFilterOptions}
                 placeholder="Item vinculado"
                 searchPlaceholder="Buscar item..."
                 emptyText="Nenhum item encontrado."
-                triggerClassName="min-w-[220px] max-w-[280px]"
+                triggerClassName="h-10 text-sm min-w-[220px] max-w-[280px]"
                 contentClassName="w-[420px] max-w-[calc(100vw-2rem)]"
                 onValueChange={(value) => {
                   setFilterItemId(value);
@@ -602,15 +616,6 @@ function RecipesIndexContent({ payload }: { payload: RecipesIndexPayload }) {
               </Select>
             </Form>
 
-            <div className="flex flex-wrap items-center gap-5 text-sm text-black">
-              <span className="font-medium">ordenado por nome</span>
-              <span className="text-slate-600">
-                {pagination?.totalItems || 0} no total
-              </span>
-              <span className="text-slate-600">
-                {recipes.length} nesta página
-              </span>
-            </div>
           </div>
         </div>
       </div>

@@ -1,0 +1,18 @@
+# Public no Dokploy, independente do Zeus e dos workers.
+# Variáveis em .env ao lado deste arquivo (no Dokploy, aba Environment).
+services:
+  public:
+    image: amodomio-public
+    build:
+      context: .
+      dockerfile: apps/public/Dockerfile
+      args:
+        VITE_MODE: ${VITE_MODE:-production}
+        VITE_GOOGLE_TAG_MANAGER_ID: ${VITE_GOOGLE_TAG_MANAGER_ID:-}
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+    expose:
+      - "3000"
+    restart: unless-stopped

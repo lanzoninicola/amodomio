@@ -19,7 +19,6 @@ import { Toaster } from "~/components/ui/toaster";
 import stylesheet from "~/tailwind.css?url";
 import GoogleTagManagerScriptTag from "~/components/primitives/google-tag-manager/gtm-script";
 import GoogleTagManagerNoScriptTag from "~/components/primitives/google-tag-manager/gtm-noscript";
-import { Analytics } from "@vercel/analytics/react";
 import { ok } from "~/utils/http-response.server";
 import { ArrowRight } from "lucide-react";
 import Logo from "~/components/primitives/logo/logo";
@@ -162,7 +161,6 @@ export default function App() {
         <Toaster />
         <ScrollRestoration />
         <Scripts />
-        <Analytics />
         {ENV.GTM_ID !== "" && <GoogleTagManagerNoScriptTag id={ENV.GTM_ID} />}
       </body>
     </html>

@@ -12,6 +12,9 @@
     "build": "npm run build:public && npm run build:zeus",
     "build-vercel": "npm run build:public",
     "deploy:vercel": "bash scripts/deploy-vercel.sh",
+    "deploy:zeus": "bash scripts/deploy-dokploy.sh zeus",
+    "deploy:public": "bash scripts/deploy-dokploy.sh public",
+    "deploy:all": "bash scripts/deploy-dokploy.sh all",
     "start": "npm run start:public",
     "migrate:dev": "npx prisma migrate dev --name",
     "migrate:deploy": "npx prisma migrate deploy",
@@ -31,8 +34,8 @@
     "build:public": "remix vite:build --config apps/public/vite.config.mjs",
     "build:zeus": "remix vite:build --config apps/zeus/vite.config.mjs && npm run build:weekly-cost-worker",
     "build:weekly-cost-worker": "node scripts/build-weekly-cost-worker.mjs",
-    "start:weekly-cost-worker": "node apps/zeus/build/worker/weekly-cost-worker.mjs",
-    "start:public": "remix-serve ./apps/public/build/server/index.js",
+    "start:weekly-cost-worker": "node --env-file=.env apps/zeus/build/worker/weekly-cost-worker.mjs",
+    "start:public": "node apps/public/server.mjs",
     "start:zeus": "node apps/zeus/server.mjs"
   },
   "dependencies": {

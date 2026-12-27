@@ -28,6 +28,7 @@ docker compose -f docker-compose.zeus.yml exec zeus node -e "fetch('http://127.0
 ```
 
 No Dokploy: serviço Compose com caminho `docker-compose.zeus.yml`, variáveis na aba Environment e domínio apontando para o serviço `zeus`, porta 3001.
+Manter a branch `master` já configurada para deploy automático. Para publicar, usar `npm run deploy:zeus` conforme o [guia de publicação](../../docs/deploy-dokploy.md).
 
 - A imagem não executa migrações.
 - O cliente `pg_dump` é o 17 (`--build-arg PG_MAJOR=<versão>` se o servidor for mais novo).

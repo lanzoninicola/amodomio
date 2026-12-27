@@ -8,7 +8,7 @@ O Scheduler permanece independente em `../amodomio-scheduler`. Toda consulta e e
 2. Abra `/admin/administracao/settings`. Os registros do contexto `weekly-cost-review` são criados automaticamente com contexto, nome, tipo e valor padrão:
    - `whatsapp.provider`: string, `wuzapi`. Nesta versão somente WuzAPI é suportada. Outro valor interrompe o envio com erro.
    - `whatsapp.phone`: string, vazio. Preencha com DDI + DDD + número do destinatário.
-   - `whatsapp.enabled`: boolean, `false`. Altere para `true` para habilitar o envio. Desativado, o job ainda recalcula as fichas e retorna `delivery.status = disabled`.
+   - `whatsapp.enabled`: boolean, `false`. Altere para `true` para habilitar o envio. Desativado, o worker ainda recalcula as fichas e registra `delivery.status = disabled` no acompanhamento.
 3. No Scheduler, crie uma tarefa HTTP:
    - Nome: `Amodomio — revisão semanal de custos`
    - Método: `POST`
@@ -17,13 +17,19 @@ O Scheduler permanece independente em `../amodomio-scheduler`. Toda consulta e e
    - Body: vazio
    - Cron: `0 8 * * 1`
    - Timezone: `America/Sao_Paulo`
-   - Sem retries automáticos até validar o primeiro envio. O máximo aceito pelo Scheduler é 120 segundos. Ajuste o timeout ao tempo medido de recálculo e aos limites da hospedagem.
+   - Timeout suficiente apenas para registrar a execução na fila (por exemplo, 30 segundos). O cálculo não mantém a requisição HTTP aberta. Repetições na mesma semana retornam a mesma execução, sem criar novo processamento.
 
-Não é necessário alterar o scheduler ou fornecer acesso direto ao banco do Amodomio. Configure a tarefa depois de publicar os endpoints. Não exponha o segredo em query string.
+O Scheduler não recebe acesso ao banco do Amodomio. Seus detalhes de execução exibem o botão “Acompanhar processamento” quando a resposta inclui `trackingUrl`. Configure a tarefa depois de publicar os endpoints. Não exponha o segredo em query string.
 
 ## Ordem de execução
 
-`POST /api/jobs/weekly-cost-review` executa:
+`POST /api/jobs/weekly-cost-review` autentica, persiste a execução e retorna **HTTP 202** com `jobId`, `status`, `trackingUrl`, `statusUrl` e `reportUrl`. O header `Location` também contém `trackingUrl`. Não executa cálculos dentro da requisição. Uma execução terminal já registrada na mesma semana retorna HTTP 200 e seus links, com `accepted: false`.
+
+- `trackingUrl`: página HTML `/admin/weekly-cost-review/jobs/{jobId}`, protegida pelo login do admin, sem token na URL. Atualiza a cada cinco segundos enquanto a execução estiver na fila ou em processamento.
+- `statusUrl`: `GET /api/jobs/weekly-cost-review/{jobId}`, protegido pelo mesmo Bearer do Scheduler; retorna progresso persistido e links.
+- `reportUrl`: relatório da execução específica quando disponível, com `?reportId=...`; não muda para o relatório de um job posterior.
+
+O worker separado executa:
 
 1. Validação de método e Bearer token. Falta de configuração retorna 503; token inválido retorna 401.
 2. Seleção dos grupos de fichas com pelo menos uma variação ativa. Ordenação das preparações antes das fichas que as referenciam como `recipeSheet` ou `item`. Dependência circular, ausente ou inativa interrompe o processamento antes das escritas.
@@ -46,11 +52,19 @@ A tela fica em `/admin/weekly-cost-review`, acessível no menu Custos > Monitora
 
 Cada etapa é registrada em `WppEvent`, tipo `weekly-cost-job`, com chave legível no payload e ID determinístico por semana + etapa (e destinatário nas mensagens). As etapas completas são reutilizadas em chamadas repetidas; fichas e mensagens não são reprocessadas automaticamente naquela semana. O claim persistido antes do envio evita concorrência e reenvio após timeout incerto. Texto e anexo têm claims independentes.
 
-Estados `running` ou `needs-review` bloqueiam a repetição da etapa. Uma falha posterior pode ocorrer após etapas anteriores já terem sido concluídas; HTTP 500 não significa rollback de toda a rotina. Não há transação global nem garantia de entrega exatamente uma vez.
+Estados de envio `running` ou `needs-review` bloqueiam o reenvio automático da etapa. Uma falha posterior pode ocorrer após etapas anteriores já terem sido concluídas; HTTP 202 confirma apenas a aceitação da solicitação. O resultado final deve ser conferido em `trackingUrl` ou `statusUrl`. Não há transação global nem garantia de entrega exatamente uma vez.
 
 Para recuperar uma execução interrompida, um operador deve verificar os eventos e o status da mensagem na WuzAPI antes de liberar o claim afetado. Não remova claims de mensagens sem confirmar o resultado externo. Os IDs são `weekly-cost:` + SHA-256 da chave descrita no código; o histórico completo de requisição/envio da WuzAPI permanece no acompanhamento existente.
 
-Execuções longas precisam caber no timeout HTTP do Scheduler e da hospedagem do Amodomio. Uma interrupção do processo deixa o claim bloqueado para revisão; não inicia trabalho em segundo plano após responder. Avalie o tempo real do conjunto de fichas antes de ativar a tarefa em produção.
+## Worker persistente
+
+`docker-compose.zeus.yml` inclui o serviço `weekly-cost-worker` na mesma imagem do Zeus. O build do admin também gera `apps/zeus/build/worker/weekly-cost-worker.mjs`. O serviço se conecta diretamente ao banco configurado no Amodomio; não depende do timeout HTTP do Scheduler. É necessário publicar e manter esse serviço ativo para consumir a fila. A configuração não fornece execução em segundo plano em plataformas serverless sem esse worker dedicado.
+
+Localmente: ative o Node do projeto, execute `npm run build:weekly-cost-worker` e, em outro terminal, `NODE_ENV=development npm run start:weekly-cost-worker`. O processo local deve ser iniciado apenas no ambiente/banco em que se deseja executar os jobs pendentes. Não é iniciado automaticamente pelo Vite.
+
+Cada execução usa um registro `WppEvent` de tipo `weekly-cost-run`. Estados: `queued`, `running`, `completed`, `completed_with_warnings`, `failed` e `needs_review`. O progresso inclui fichas processadas/total, ficha atual, falhas, etapa, início, conclusão e heartbeat. A criação por semana é idempotente. O worker usa um advisory lock PostgreSQL mantido numa conexão dedicada para impedir cálculos paralelos entre réplicas, além de uma atualização condicional para obter a execução. A perda dessa conexão encerra o worker.
+
+Após um encerramento inesperado, o worker retoma execuções `running` com heartbeat parado há pelo menos 15 minutos, respeitando a janela de segurança das etapas de recálculo. Etapas concluídas são reutilizadas. O snapshot tem ID estável por execução e é reutilizado após uma queda, inclusive se o processo morrer entre salvá-lo e registrar seu ID. Envios de resultado incerto exigem conferência manual e não são repetidos automaticamente. Execuções `failed`/`needs_review` permanecem visíveis e não são reenfileiradas pela repetição do POST na mesma semana.
 
 ## Validação operacional
 

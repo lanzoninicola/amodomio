@@ -60,14 +60,16 @@ export default function WeeklyCostJobTracking() {
   const location = useLocation();
   const { job, links, delayed } = fetcher.data ?? initial;
   const pending = job.status === "queued" || job.status === "running";
+  const loadStatus = fetcher.load;
+  const fetching = fetcher.state !== "idle";
   useEffect(() => {
     if (!pending) return;
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible" && fetcher.state === "idle")
-        fetcher.load(location.pathname);
+      if (document.visibilityState === "visible" && !fetching)
+        loadStatus(location.pathname);
     }, 5_000);
     return () => clearInterval(timer);
-  }, [pending, fetcher, location.pathname]);
+  }, [pending, fetching, loadStatus, location.pathname]);
   const progress = job.progress;
   const percent = progress?.total
     ? Math.round((progress.completed / progress.total) * 100)

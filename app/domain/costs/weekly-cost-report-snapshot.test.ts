@@ -5,6 +5,7 @@ const m = vi.hoisted(() => ({
   get: vi.fn(),
   update: vi.fn(),
   calculate: vi.fn(),
+  upsert: vi.fn(),
 }));
 vi.mock("~/lib/prisma/client.server", () => ({
   default: {
@@ -13,6 +14,7 @@ vi.mock("~/lib/prisma/client.server", () => ({
       findFirst: m.find,
       findUniqueOrThrow: m.get,
       update: m.update,
+      upsert: m.upsert,
     },
   },
 }));
@@ -108,4 +110,22 @@ it("rejects an invalid snapshot instead of silently calculating on page load", a
   m.find.mockResolvedValue({ payload: { version: 99 } });
   await expect(loadLatestWeeklyCostReport()).rejects.toThrow("Invalid saved");
   expect(m.calculate).not.toHaveBeenCalled();
+});
+it("keeps one immutable snapshot for a queued job across restarts", async () => {
+  m.upsert.mockResolvedValue({
+    id: "weekly-cost-report:run",
+    createdAt: new Date("2026-12-26T12:00:00Z"),
+  });
+  await saveWeeklyCostReport(
+    { period: { start: new Date() }, items: [] } as never,
+    { updatedSheets: 5, failures: [] } as never,
+    "run"
+  );
+  expect(m.upsert).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { id: "weekly-cost-report:run" },
+      update: {},
+    })
+  );
+  expect(m.create).not.toHaveBeenCalled();
 });
