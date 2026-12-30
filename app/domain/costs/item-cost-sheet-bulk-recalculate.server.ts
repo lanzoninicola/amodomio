@@ -1,6 +1,13 @@
+import { createCostSheetReadCache } from "./cost-sheet-read-cache.server";
 import prismaClient from "~/lib/prisma/client.server";
-import { buildCostImpactGraphForItem } from "~/domain/costs/cost-impact-graph.server";
+import { findAffectedCostSheetsForItems } from "./cost-sheet-impact-batch.server";
 import { recalcItemCostSheetTotals } from "~/domain/costs/item-cost-sheet-recalc.server";
+
+import {
+  createCostSheetFreshnessChecker,
+  preloadFreshnessItemSnapshots,
+  type CostSheetFreshness,
+} from "./item-cost-sheet-freshness.server";
 
 const DEFAULT_COST_CHANGE_WINDOW_DAYS = 60;
 const DEFAULT_PAGE_SIZE = 25;
@@ -46,6 +53,7 @@ export interface ItemCostSheetBulkScanRow {
   variationCount: number;
   costAmount: number;
   updatedAt: Date;
+  freshness: CostSheetFreshness;
   reasonSummary: string;
   reasons: ItemCostSheetBulkScanReason[];
   costChangeTrend: ItemCostSheetBulkCostTrend;
@@ -192,27 +200,15 @@ async function findRecentCostChangesByAffectedSheetId(
   }
 
   const changes = Array.from(latestByItemId.values());
-  const concurrency = 8;
-  for (let index = 0; index < changes.length; index += concurrency) {
-    const batch = changes.slice(index, index + concurrency);
-    const impacts = await Promise.all(
-      batch.map(async (change) => ({
-        change,
-        graph: await buildCostImpactGraphForItem(db, change.itemId),
-      }))
-    );
-
-    for (const { change, graph } of impacts) {
-      for (const affectedSheetId of graph.affectedItemCostSheetIds) {
-        const rootSheetId = String(affectedSheetId || "").trim();
-        if (!rootIds.has(rootSheetId)) continue;
-
-        const existing = changesBySheetId.get(rootSheetId) || [];
-        if (!existing.some((row) => row.itemId === change.itemId)) {
-          existing.push(change);
-          changesBySheetId.set(rootSheetId, existing);
-        }
-      }
+  const impacts = await findAffectedCostSheetsForItems(
+    db, changes.map(change => change.itemId)
+  );
+  for (const change of changes) {
+    for (const rootSheetId of impacts.get(change.itemId) || []) {
+      if (!rootIds.has(rootSheetId)) continue;
+      const existing = changesBySheetId.get(rootSheetId) || [];
+      existing.push(change);
+      changesBySheetId.set(rootSheetId, existing);
     }
   }
 
@@ -246,8 +242,8 @@ function buildRecalculationReasons(params: {
   if (costChangeCount > 0) {
     reasons.push({
       code: "costChange",
-      label: "Reajuste de insumo",
-      detail: `${costChangeCount} insumo(s) com alteração recente de custo.`,
+      label: "Histórico de reajustes",
+      detail: `${costChangeCount} insumo(s) com alteração recente; esse histórico não indica recálculo pendente.`,
       count: costChangeCount,
     });
   }
@@ -386,12 +382,18 @@ export async function scanItemCostSheetsForBulkRecalculation(
       select: {
         id: true,
         baseItemCostSheetId: true,
+        itemVariationId: true,
+        costAmount: true,
       },
     }),
     hasComponentModel
       ? db.itemCostSheetComponent.findMany({
           where: { itemCostSheetId: { in: rootIds } },
-          select: { itemCostSheetId: true },
+          include: {
+            ItemCostSheetVariationComponent: {
+              include: { ItemVariation: { select: { variationId: true } } },
+            },
+          },
         })
       : db.itemCostSheetLine.findMany({
           where: { itemCostSheetId: { in: rootIds } },
@@ -420,6 +422,28 @@ export async function scanItemCostSheetsForBulkRecalculation(
     );
   }
 
+  const verificationDb = createCostSheetReadCache(db);
+  let itemSnapshots: Map<string, any> | undefined;
+  if (hasComponentModel) {
+    try {
+      itemSnapshots = await preloadFreshnessItemSnapshots(verificationDb, componentRows);
+    } catch (error) {
+      // A failed source must still be reported by the per-sheet verification.
+      console.error("[cost-sheet-freshness] Batch preload failed", error);
+    }
+  }
+  const checkFreshness = createCostSheetFreshnessChecker(verificationDb, hasComponentModel
+    ? { rootIds, sheets: allSheets, components: componentRows, itemSnapshots }
+    : undefined);
+  const freshnessById = new Map<string, CostSheetFreshness>();
+  // Limit concurrent source lookups to avoid exhausting the connection pool.
+  for (let index = 0; index < rootIds.length; index += 3) {
+    await Promise.all(
+      rootIds.slice(index, index + 3).map(async (id: string) => {
+        freshnessById.set(id, await checkFreshness(id));
+      })
+    );
+  }
   const sheets = roots.map((sheet: any) => {
     const rootSheetId = String(sheet.id || "");
     const componentCount = Number(componentCountByRootId.get(rootSheetId) || 0);
@@ -442,6 +466,7 @@ export async function scanItemCostSheetsForBulkRecalculation(
       variationCount: Number(variationCountByRootId.get(rootSheetId) || 1),
       costAmount: Number(sheet.costAmount || 0),
       updatedAt: new Date(sheet.updatedAt),
+      freshness: freshnessById.get(rootSheetId)!,
       reasonSummary: reasons.map((reason) => reason.label).join(", "),
       reasons,
       costChangeTrend: getCostChangeTrend(costChanges),

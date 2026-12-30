@@ -12,7 +12,12 @@ class MenuItemSellingChannelPrismaEntity {
   }
 
   async findAll() {
+    const inactiveChannels = await this.client.itemSellingChannel.findMany({
+      where: { isActive: false },
+      select: { key: true },
+    });
     return await this.client.menuItemSellingChannel.findMany({
+      where: { key: { notIn: inactiveChannels.map((channel) => channel.key) } },
       orderBy: {
         sortOrderIndex: "asc",
       },

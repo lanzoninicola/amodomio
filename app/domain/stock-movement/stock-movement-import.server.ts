@@ -16,11 +16,11 @@ import {
 } from "~/domain/item/item-cost-metrics.server";
 import { normalizeSupplierName } from "~/domain/supplier/supplier.prisma.entity.server";
 
-const SOURCE_SYSTEM = "saipos";
+export const SOURCE_SYSTEM = "saipos";
 const SOURCE_TYPE_FILE = "file_upload";
 const SOURCE_TYPE_VISION = "photo_vision";
 const SOURCE_TYPE_API = "rest_api";
-const ALIAS_SOURCE_TYPE = "entrada_nf"; // compartilhado entre todos os tipos de importação
+export const ALIAS_SOURCE_TYPE = "entrada_nf"; // compartilhado entre todos os tipos de importação
 const COST_REFERENCE_TYPE_LINE = "stock-movement-import-line";
 const COST_REFERENCE_TYPE_MOVEMENT = "stock-movement";
 
@@ -718,7 +718,7 @@ async function getMeasurementConversion(fromUnit: string, toUnit: string) {
   return null;
 }
 
-function resolveTargetUnit(item: any) {
+export function resolveTargetUnit(item: any) {
   return str(item?.consumptionUm || item?.purchaseUm).toUpperCase() || null;
 }
 
@@ -987,7 +987,7 @@ function resolveReadyStatusWithCostReview(params: {
   };
 }
 
-async function resolveConversionForLine(line: any, item: any) {
+export async function resolveConversionForLine(line: any, item: any) {
   const movementUnit =
     resolveUnitAlias(
       str(
@@ -3511,17 +3511,20 @@ export async function updateImportedStockMovementBatchDate(params: {
   });
   if (!batch) throw new Error("Lote não encontrado");
 
-  const movements = await db.stockMovement.findMany({
-    where: {
-      importBatchId: params.batchId,
-      deletedAt: null,
-    },
-    select: {
-      id: true,
-      importLineId: true,
-      movementAt: true,
-    },
-  });
+  const movements = (
+    await db.stockMovement.findMany({
+      where: {
+        importBatchId: params.batchId,
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        importLineId: true,
+        movementAt: true,
+        metadata: true,
+      },
+    })
+  ).filter((movement: any) => !movement.metadata?.detachedFromImport);
   if (movements.length <= 0) {
     throw new Error("Este lote não tem movimentações ativas para alterar.");
   }
@@ -3928,6 +3931,8 @@ async function deleteImportedStockMovements(params: {
   let deletedWithoutCostRollback = 0;
 
   for (const movement of params.movements || []) {
+    // Moved movements no longer belong to the import.
+    if (movement.metadata?.detachedFromImport) continue;
     try {
       const current = await db.itemCostVariation.findUnique({
         where: { itemVariationId: movement.itemVariationId },
@@ -4202,7 +4207,10 @@ export async function deleteStockMovement(params: {
     });
     if (!movement) throw new Error("Movimentação não encontrada");
     if (movement.deletedAt) return { deleted: 0, alreadyDeleted: true };
-    if (movement.importBatchId || movement.importLineId) {
+    if (
+      !movement.metadata?.detachedFromImport &&
+      (movement.importBatchId || movement.importLineId)
+    ) {
       throw new Error(
         "Movimentação vinculada a lote deve ser revertida pela linha de importação"
       );
@@ -4360,6 +4368,7 @@ export async function updateStandaloneStockMovement(params: {
   costAmount: number;
   costUnit?: string | null;
   costTotalAmount?: number | null;
+  rawCostAmount?: number | null;
   conversionSource?: string | null;
   conversionFactorUsed?: number | null;
   manualConversionFactor?: number | null;
@@ -4392,12 +4401,6 @@ export async function updateStandaloneStockMovement(params: {
     if (!movement) throw new Error("Movimentação não encontrada");
     if (movement.deletedAt)
       throw new Error("Movimentação eliminada não pode ser editada");
-    if (movement.importBatchId || movement.importLineId) {
-      throw new Error(
-        "Movimentação importada deve ser editada pela linha do lote"
-      );
-    }
-
     const now = new Date();
     const metadata =
       typeof movement.metadata === "object" &&
@@ -4449,13 +4452,10 @@ export async function updateStandaloneStockMovement(params: {
             Number.isFinite(Number(params.costTotalAmount))
               ? Number(params.costTotalAmount)
               : null,
-          movementUnitCostAmount:
-            params.quantityAmount != null &&
-            Number(params.quantityAmount) > 0 &&
-            params.costTotalAmount != null &&
-            Number.isFinite(Number(params.costTotalAmount))
-              ? Number(params.costTotalAmount) / Number(params.quantityAmount)
-              : null,
+          movementUnitCostAmount: params.rawCostAmount ?? null,
+          detachedFromImport: Boolean(
+            movement.importBatchId || movement.importLineId
+          ),
           movementUnit: params.movementUnit || params.quantityUnit || null,
           targetUnit: params.costUnit || null,
           manualConversionFactor:

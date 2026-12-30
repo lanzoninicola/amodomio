@@ -106,4 +106,18 @@ describe("weekly sheet recalculation", () => {
     });
     expect(m.sync).toHaveBeenCalled();
   });
+
+it("uses rerun claims instead of reusing the completed weekly recalculations", async () => {
+  m.sheets.mockResolvedValue(sheets);
+  m.components.mockResolvedValue([]);
+  m.stage.mockImplementation((_key, work) => work());
+  m.transaction.mockImplementation((work) => work("tx"));
+  m.recalc.mockResolvedValue({ updatedSheets: 1 });
+  m.sync.mockResolvedValue({ updatedMenuItems: [] });
+  await recalculateWeeklyCostSheets(new Date("2026-12-27T12:00:00Z"), undefined, "rerun-job");
+  expect(m.stage.mock.calls.map(([key]) => key)).toEqual([
+    "rerun-job:recalculate:pizza", "rerun-job:recalculate:sauce",
+  ]);
+});
+
 });

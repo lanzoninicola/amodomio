@@ -79,9 +79,10 @@ export type WeeklyCostProgress = {
 
 export async function recalculateWeeklyCostSheets(
   now = new Date(),
-  onProgress?: (progress: WeeklyCostProgress) => Promise<void>
+  onProgress?: (progress: WeeklyCostProgress) => Promise<void>,
+  stageKey?: string
 ) {
-  const week = weeklyCostPeriod(now).start.toISOString();
+  const week = stageKey ?? weeklyCostPeriod(now).start.toISOString();
   const sheets = await prisma.itemCostSheet.findMany({
     select: {
       id: true,

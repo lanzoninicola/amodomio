@@ -1,7 +1,18 @@
-import { Form, Link, useOutletContext } from "@remix-run/react";
-import { ArrowRight, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { Form, Link, useOutletContext, useSubmit, useNavigation } from "@remix-run/react";
+import { ArrowRight, Pencil, Plus, Trash2, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { PurchaseConversionRemovalDialog } from "~/components/admin/purchase-conversion-removal-dialog";
 import { DecimalInput } from "~/components/inputs/inputs";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
@@ -39,6 +50,22 @@ export default function AdminItemPurchasesTab() {
     item.consumptionUm || latestCost?.unit || item.purchaseUm || "";
   const canConfigureConversion = !!item.consumptionUm;
 
+  const submit = useSubmit();
+  const navigation = useNavigation();
+  const conversionFormRef = useRef<HTMLFormElement>(null);
+  const [confirmRecalculation, setConfirmRecalculation] = useState(false);
+  const saving = navigation.state !== "idle";
+
+  function saveConversion(recalculate: boolean) {
+    if (!conversionFormRef.current || saving) return;
+    const data = new FormData(conversionFormRef.current);
+    data.set("recalculate", String(recalculate));
+    submit(data, { method: "post", action: ".." });
+    setConfirmRecalculation(false);
+  }
+
+  const [removingConversion, setRemovingConversion] = useState<{ id: string; purchaseUm: string } | null>(null);
+  const [editingConversionId, setEditingConversionId] = useState<string | null>(null);
   const [conversionUm, setConversionUm] = useState("");
   const [showConversionForm, setShowConversionForm] = useState(false);
 
@@ -69,6 +96,20 @@ export default function AdminItemPurchasesTab() {
 
   return (
     <div className="space-y-4 max-w-7xl">
+      {removingConversion && (
+        <PurchaseConversionRemovalDialog
+          key={removingConversion.id}
+          itemId={item.id}
+          conversion={removingConversion}
+          consumptionUm={item.consumptionUm || ""}
+          replacements={conversions
+            .filter((conversion) => conversion.id !== removingConversion.id &&
+              conversion.purchaseUm !== item.consumptionUm && Number(conversion.factor) > 0 &&
+              measurementUnits.some((unit) => unit.code === conversion.purchaseUm))
+            .map((conversion) => ({ ...conversion, name: getUnitMeta(conversion.purchaseUm)?.name || conversion.purchaseUm }))}
+          onClose={() => setRemovingConversion(null)}
+        />
+      )}
       {!canConfigureConversion && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           Defina primeiro a unidade de consumo na aba Principal para configurar
@@ -269,9 +310,69 @@ export default function AdminItemPurchasesTab() {
                         {unitMeta?.name || "—"}
                       </TableCell>
                       <TableCell className="px-3 py-2 font-mono tabular-nums text-slate-700">
-                        {Number(conv.factor).toLocaleString("pt-BR", {
-                          maximumFractionDigits: 4,
-                        })}
+                        {editingConversionId === conv.id ? (
+                          <Form
+                            ref={conversionFormRef}
+                            method="post"
+                            action=".."
+                            className="flex items-center gap-2"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              if (!saving) setConfirmRecalculation(true);
+                            }}
+                          >
+                            <input type="hidden" name="_action" value="item-purchase-conversion-add" />
+                            <input type="hidden" name="purchaseUm" value={conv.purchaseUm} />
+                            <Label htmlFor={`factor-${conv.id}`} className="sr-only">
+                              Fator de conversão de {conv.purchaseUm} para {item.consumptionUm}
+                            </Label>
+                            <DecimalInput
+                              id={`factor-${conv.id}`}
+                              name="factor"
+                              defaultValue={Number(conv.factor)}
+                              fractionDigits={4}
+                              className="h-8 w-28 text-sm font-mono tabular-nums"
+                            />
+                            <Button type="submit" size="sm" variant="outline" className="h-8" disabled={saving}>
+                              {saving ? "Salvando..." : "Salvar"}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" className="h-8"
+                              onClick={() => setEditingConversionId(null)}>
+                              Cancelar
+                            </Button>
+                            <AlertDialog open={confirmRecalculation} onOpenChange={setConfirmRecalculation}>
+                              <AlertDialogContent>
+                                <AlertDialogHeader>
+                                  <AlertDialogTitle>Recalcular movimentos de {conv.purchaseUm}?</AlertDialogTitle>
+                                  <AlertDialogDescription>
+                                    O novo fator pode ser aplicado aos movimentos ativos deste item
+                                    que usam a conversão de {conv.purchaseUm} para {item.consumptionUm}.
+                                    Os custos convertidos, o histórico vinculado e o custo atual
+                                    quando originado desses movimentos serão atualizados.
+                                    Quantidades e valores originais das compras e conversões manuais
+                                    serão preservados. Fichas de custo e preços de venda não serão recalculados.
+                                  </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter className="flex-wrap gap-2">
+                                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                  <AlertDialogAction asChild>
+                                    <Button type="button" variant="outline" disabled={saving}
+                                      onClick={() => saveConversion(false)}>
+                                      Salvar sem recalcular
+                                    </Button>
+                                  </AlertDialogAction>
+                                  <AlertDialogAction disabled={saving} onClick={() => saveConversion(true)}>
+                                    Salvar e recalcular movimentos
+                                  </AlertDialogAction>
+                                </AlertDialogFooter>
+                              </AlertDialogContent>
+                            </AlertDialog>
+                          </Form>
+                        ) : (
+                          Number(conv.factor).toLocaleString("pt-BR", {
+                            maximumFractionDigits: 4,
+                          })
+                        )}
                       </TableCell>
                       <TableCell className="px-3 py-2 text-slate-500">
                         {item.consumptionUm}
@@ -304,26 +405,31 @@ export default function AdminItemPurchasesTab() {
                         {item.consumptionUm}.
                       </TableCell>
                       <TableCell className="px-3 py-2">
-                        <Form method="post" action="..">
-                          <input
-                            type="hidden"
-                            name="_action"
-                            value="item-purchase-conversion-delete"
-                          />
-                          <input
-                            type="hidden"
-                            name="conversionId"
-                            value={conv.id}
-                          />
+                        <div className="flex items-center gap-1">
                           <Button
-                            type="submit"
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2"
+                            disabled={!canConfigureConversion || editingConversionId === conv.id}
+                            aria-label={`Editar fator de ${conv.purchaseUm}`}
+                            onClick={() => setEditingConversionId(conv.id)}
+                          >
+                            <Pencil className="mr-1 h-3.5 w-3.5" />
+
+                          </Button>
+                          <Button
+                            type="button"
                             variant="ghost"
                             size="icon"
-                            className="h-7 w-7 text-slate-400 text-red-500"
+                            className="h-7 w-7 text-red-500"
+                            disabled={saving}
+                            aria-label={`Excluir conversão de ${conv.purchaseUm}`}
+                            onClick={() => setRemovingConversion(conv)}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
-                        </Form>
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
@@ -405,14 +511,12 @@ export default function AdminItemPurchasesTab() {
                     </TableCell>
                     <TableCell className="px-3 py-2 text-sm text-violet-800">
                       {canConfigureConversion
-                        ? `Defina quantos ${
-                            item.consumptionUm
-                          } existem em 1 ${getUnitDisplayName(iu.unitCode)} (${
-                            iu.unitCode
-                          }).`
+                        ? `Defina quantos ${item.consumptionUm
+                        } existem em 1 ${getUnitDisplayName(iu.unitCode)} (${iu.unitCode
+                        }).`
                         : `Defina a unidade de consumo para configurar 1 ${getUnitDisplayName(
-                            iu.unitCode
-                          )} (${iu.unitCode}).`}
+                          iu.unitCode
+                        )} (${iu.unitCode}).`}
                     </TableCell>
                     <TableCell className="px-3 py-2">
                       <Form method="post" action="..">

@@ -416,6 +416,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
     : "active";
 
   const channels = await db.itemSellingChannel.findMany({
+
+    where: { isActive: true },
     select: {
       id: true,
       key: true,

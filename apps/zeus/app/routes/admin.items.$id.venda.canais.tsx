@@ -1,8 +1,9 @@
+import { useEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import type { ActionFunctionArgs } from "@remix-run/node";
-import { Form, useActionData, useOutletContext } from "@remix-run/react";
+import { Form, useActionData, useNavigation, useOutletContext } from "@remix-run/react";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -246,15 +247,44 @@ export default function AdminItemVendaCanaisRoute() {
   const actionData = useActionData<typeof action>();
   const { channels, nativePublication } =
     useOutletContext<AdminItemVendaOutletContext>();
-  const enabledChannels = channels.filter((channel) => channel.enabledForItem);
+  const navigation = useNavigation();
+  const busy = navigation.state !== "idle";
+  const [removingChannel, setRemovingChannel] = useState<string | null>(null);
+  const submitted = useRef(false);
+  const pendingChannel = channels.find(
+    (channel) => channel.id === navigation.formData?.get("itemSellingChannelId")
+  );
+  const isRemoving = navigation.formData?.get("_action") === "toggle-item-channel"
+    && navigation.formData?.get("enabled") === "false";
+  const progressMessage = navigation.state === "loading"
+    ? "Atualizando os canais e os preços exibidos. Aguarde…"
+    : isRemoving
+      ? `Removendo o vínculo com ${pendingChannel?.name || "o canal"} e seus preços conectados. Aguarde…`
+      : "Salvando a alteração. Aguarde…";
+
+  useEffect(() => {
+    if (navigation.state !== "idle") {
+      submitted.current = true;
+    } else if (submitted.current) {
+      submitted.current = false;
+      if (actionData && actionData.status < 400) setRemovingChannel(null);
+    }
+  }, [navigation.state, actionData]);
   const cardapioVisible = channels.some(
     (channel) => channel.key === "cardapio" && channel.visibleForItem
   );
 
   return (
     <div className="space-y-4">
-      {actionData?.message ? (
+      {busy ? (
+        <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          {progressMessage}
+        </div>
+      ) : null}
+      {!busy && actionData?.message ? (
         <div
+          role={actionData.status >= 400 ? "alert" : "status"}
           className={`rounded-md border px-3 py-2 text-sm ${actionData.status >= 400
             ? "border-red-200 bg-red-50 text-red-700"
             : "border-emerald-200 bg-emerald-50 text-emerald-700"
@@ -299,6 +329,7 @@ export default function AdminItemVendaCanaisRoute() {
               </p>
             </div>
             <Switch
+              disabled={busy}
               checked={nativePublication?.upcoming === true}
               onCheckedChange={(checked) => {
                 const input = document.getElementById(
@@ -440,7 +471,7 @@ export default function AdminItemVendaCanaisRoute() {
                         <Switch
                           checked={channel.visibleForItem}
                           disabled={
-                            channel.key !== "cardapio" && !cardapioVisible
+                            busy || (channel.key !== "cardapio" && !cardapioVisible)
                           }
                           onCheckedChange={(checked) => {
                             const input = document.getElementById(
@@ -464,16 +495,22 @@ export default function AdminItemVendaCanaisRoute() {
                   ) : null}
 
                   {channel.enabledForItem && channel.totalPriceEntries > 0 ? (
-                    <AlertDialog>
+                    <AlertDialog
+                      open={removingChannel === channel.key}
+                      onOpenChange={(open) => {
+                        if (!busy) setRemovingChannel(open ? channel.key : null);
+                      }}
+                    >
                       <AlertDialogTrigger asChild>
                         <button
                           type="button"
+                          disabled={busy}
                           className="inline-flex h-9 w-full items-center justify-center rounded-md border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 transition hover:bg-red-50"
                         >
                           Remover do canal
                         </button>
                       </AlertDialogTrigger>
-                      <AlertDialogContent>
+                      <AlertDialogContent aria-busy={busy}>
                         <AlertDialogHeader>
                           <AlertDialogTitle>
                             Remover item do canal?
@@ -505,17 +542,24 @@ export default function AdminItemVendaCanaisRoute() {
                             value="true"
                           />
                         </Form>
+                        {busy ? (
+                          <div role="status" className="flex items-center gap-2 text-sm text-blue-800">
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                            {progressMessage}
+                          </div>
+                        ) : actionData && actionData.status >= 400 ? (
+                          <p role="alert" className="text-sm text-red-700">{actionData.message}</p>
+                        ) : null}
                         <AlertDialogFooter>
-                          <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                          <AlertDialogAction asChild>
-                            <button
-                              type="submit"
-                              form={`channel-remove-form-${channel.key}`}
-                              className="bg-red-600 text-white hover:bg-red-700"
-                            >
-                              Remover e apagar precos
-                            </button>
-                          </AlertDialogAction>
+                          <AlertDialogCancel disabled={busy}>Cancelar</AlertDialogCancel>
+                          <button
+                            type="submit"
+                            form={`channel-remove-form-${channel.key}`}
+                            disabled={busy}
+                            className="inline-flex h-10 items-center justify-center rounded-md bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-wait disabled:opacity-60"
+                          >
+                            {busy ? "Removendo…" : "Remover e apagar preços"}
+                          </button>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>
@@ -546,6 +590,7 @@ export default function AdminItemVendaCanaisRoute() {
                       />
                       <button
                         type="submit"
+                        disabled={busy}
                         className={`inline-flex h-9 w-full items-center justify-center rounded-md px-3 text-xs font-semibold transition ${channel.enabledForItem
                           ? "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                           : "bg-slate-900 text-white hover:bg-slate-700"

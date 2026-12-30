@@ -100,8 +100,8 @@ export function isItemCostExcludedFromMetrics(cost: ItemCostHistoryLike): boolea
   return record.excludeFromMetrics === true || record.comparisonOnly === true;
 }
 
-export async function getItemAverageCostWindowDays() {
-  const setting = await prismaClient.setting.findFirst({
+export async function getItemAverageCostWindowDays(db: any = prismaClient) {
+  const setting = await db.setting.findFirst({
     where: {
       context: ITEM_COST_SETTINGS_CONTEXT,
       name: ITEM_COST_AVERAGE_WINDOW_DAYS_SETTING,

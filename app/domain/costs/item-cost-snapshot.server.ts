@@ -105,8 +105,12 @@ export async function resolveItemCostSnapshot(params: {
   now?: Date;
 }): Promise<ItemCostSnapshot> {
   const target = await findTargetItemVariation(params);
-  const averageWindowDays = await getItemAverageCostWindowDays();
+  const averageWindowDays = await getItemAverageCostWindowDays(params.db);
 
+  return snapshotFromTarget(target, averageWindowDays, params.now);
+}
+
+function snapshotFromTarget(target: any, averageWindowDays: number, now?: Date): ItemCostSnapshot {
   if (!target?.id || !target.Item) {
     return {
       itemVariationId: null,
@@ -128,7 +132,7 @@ export async function resolveItemCostSnapshot(params: {
     item: target.Item,
     history: historyForMetrics,
     averageWindowDays,
-    now: params.now,
+    now,
   });
 
   const lastUnitCostAmount = Number(metrics.latestCostPerConsumptionUnit ?? 0);
@@ -145,4 +149,41 @@ export async function resolveItemCostSnapshot(params: {
     averageWindowDays,
     historyCount: metrics.averageSamplesCount,
   };
+}
+
+
+// Same source selection and metrics as resolveItemCostSnapshot, shared across a page.
+export async function resolveItemCostSnapshots(params: {
+  db: any;
+  requests: Array<{ itemId: string; variationId?: string | null }>;
+  now?: Date;
+}) {
+  const results = new Map<string, ItemCostSnapshot>();
+  if (!params.requests.length) return results;
+  const itemIds = [...new Set(params.requests.map(request => request.itemId))];
+  const [variations, averageWindowDays] = await Promise.all([
+    params.db.itemVariation.findMany({
+      where: { itemId: { in: itemIds }, deletedAt: null },
+      include: buildItemVariationInclude(),
+      orderBy: [{ isReference: "desc" }, { createdAt: "asc" }],
+    }),
+    getItemAverageCostWindowDays(params.db),
+  ]);
+  const byItem = new Map<string, any[]>();
+  for (const variation of variations) {
+    if (!byItem.has(variation.itemId)) byItem.set(variation.itemId, []);
+    byItem.get(variation.itemId)!.push(variation);
+  }
+  for (const request of params.requests) {
+    const candidates = byItem.get(request.itemId) || [];
+    const fallback = candidates[0];
+    const exact = request.variationId
+      ? candidates.find(variation => variation.variationId === request.variationId)
+      : undefined;
+    const target = request.variationId
+      ? hasAnyCostHistory(exact) ? exact : hasAnyCostHistory(fallback) ? fallback : exact || fallback
+      : fallback;
+    results.set(`${request.itemId}:${request.variationId || ""}`, snapshotFromTarget(target, averageWindowDays, params.now));
+  }
+  return results;
 }

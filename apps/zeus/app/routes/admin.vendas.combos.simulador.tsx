@@ -241,6 +241,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     const [channels, sellingPriceConfig] = await Promise.all([
       db.itemSellingChannel.findMany({
+        where: { isActive: true },
         select: {
           id: true,
           key: true,

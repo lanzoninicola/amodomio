@@ -231,6 +231,7 @@ async function loadRecipesIndexPayload(
         take: 500,
       }),
       db.itemSellingChannel.findMany({
+        where: { isActive: true },
         select: {
           id: true,
           key: true,

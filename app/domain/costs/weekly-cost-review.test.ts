@@ -18,6 +18,7 @@ import {
   summarizeWeeklyPurchases,
   weeklyCostPeriod,
 } from "./weekly-cost-review.server";
+import { loadWeeklySellingPriceReview } from "./weekly-selling-price-review.server";
 const now = new Date("2026-12-28T11:00:00Z");
 function purchase(cost: number, at = "2026-12-22T12:00:00Z", variation = "v1") {
   return {
@@ -199,7 +200,25 @@ describe("weekly purchase trends", () => {
       affectedMenuItemIds: ["m1"],
     });
     mocks.db.itemCostSheet.findMany.mockResolvedValue([
-      { id: "s1", name: "Pizza" },
+      {
+        id: "s1",
+        name: "Pizza",
+        itemId: "pizza",
+        itemVariationId: "grande",
+        baseItemCostSheetId: null,
+        Item: {
+          ItemSellingChannelItem: [{ itemSellingChannelId: "cardapio" }],
+          ItemSellingInfo: {
+            ItemGroup: {
+              ProductLine: {
+                ProductLineSellingChannel: [
+                  { itemSellingChannelId: "cardapio" },
+                ],
+              },
+            },
+          },
+        },
+      },
     ]);
     const report = await loadWeeklyCostReview(now);
     expect(
@@ -219,5 +238,92 @@ describe("weekly purchase trends", () => {
       affectedSheets: 1,
       affectedProducts: 1,
     });
+  });
+  it("excludes stable ingredients and cost changes without a published active sheet", async () => {
+    mocks.db.stockMovement.findMany.mockResolvedValue([
+      purchase(10, "2026-12-10T12:00:00Z"),
+      purchase(12),
+      { ...purchase(10, "2026-12-10T12:00:00Z"), itemId: "stable" },
+      { ...purchase(10), itemId: "stable" },
+    ]);
+    mocks.graph.mockResolvedValue({
+      affectedItemCostSheetIds: ["hidden"],
+      affectedMenuItemIds: ["old-menu"],
+    });
+    mocks.db.itemCostSheet.findMany.mockResolvedValue([]);
+    const report = await loadWeeklyCostReview(now);
+    expect(report.items).toEqual([]);
+    expect(report.summary).toEqual({
+      rises: 0,
+      drops: 0,
+      affectedSheets: 0,
+      affectedProducts: 0,
+    });
+    expect(mocks.graph).toHaveBeenCalledTimes(1);
+    expect(mocks.graph).toHaveBeenCalledWith(mocks.db, "i1", {
+      activeSheetsOnly: true,
+    });
+    expect(loadWeeklySellingPriceReview).toHaveBeenCalledWith([], []);
+  });
+  it("keeps only published affected sheets, including active variations of a base sheet", async () => {
+    mocks.db.stockMovement.findMany.mockResolvedValue([
+      purchase(10, "2026-12-10T12:00:00Z"),
+      purchase(12),
+    ]);
+    mocks.graph.mockResolvedValue({
+      affectedItemCostSheetIds: ["root", "offline"],
+      affectedMenuItemIds: ["hidden-menu"],
+    });
+    const item = (channels: string[]) => ({
+      ItemSellingChannelItem: channels.map((id) => ({
+        itemSellingChannelId: id,
+      })),
+      ItemSellingInfo: {
+        ItemGroup: {
+          ProductLine: {
+            ProductLineSellingChannel: [{ itemSellingChannelId: "cardapio" }],
+          },
+        },
+      },
+    });
+    mocks.db.itemCostSheet.findMany.mockResolvedValue([
+      {
+        id: "large",
+        name: "Pizza grande",
+        itemId: "pizza",
+        itemVariationId: "v-large",
+        baseItemCostSheetId: "root",
+        Item: item(["cardapio", "aiqfome"]),
+      },
+      {
+        id: "offline",
+        name: "Fora de venda",
+        itemId: "offline-item",
+        itemVariationId: "v",
+        baseItemCostSheetId: null,
+        Item: item(["aiqfome"]),
+      },
+    ]);
+    const correctPrice = { itemId: "pizza", itemVariationId: "v-large" };
+    vi.mocked(loadWeeklySellingPriceReview).mockResolvedValueOnce([
+      correctPrice,
+      { itemId: "pizza", itemVariationId: "unaffected-variation" },
+      { itemId: "offline-item", itemVariationId: "v" },
+    ] as never);
+    const report = await loadWeeklyCostReview(now);
+    expect(report.items[0].affectedPrices).toEqual([correctPrice]);
+    expect(report.items[0].affectedSheets).toEqual([
+      { id: "large", name: "Pizza grande", itemId: "pizza" },
+    ]);
+    expect(report.items[0].affectedMenuItemIds).toEqual(["pizza"]);
+    expect(report.summary).toMatchObject({
+      rises: 1,
+      affectedSheets: 1,
+      affectedProducts: 1,
+    });
+    expect(loadWeeklySellingPriceReview).toHaveBeenCalledWith(
+      ["pizza"],
+      [expect.objectContaining({ id: "large", channelIds: ["cardapio"] })]
+    );
   });
 });

@@ -135,6 +135,7 @@ export async function loadItemSellingOverview(params: {
       orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
     }),
     db.itemSellingChannel.findMany({
+      where: { isActive: true },
       select: {
         id: true,
         key: true,

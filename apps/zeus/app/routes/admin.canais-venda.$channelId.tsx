@@ -79,6 +79,15 @@ export async function action({ request, params }: ActionFunctionArgs) {
       return ok("Canal atualizado");
     }
 
+    if (actionName === "channel-activate" || actionName === "channel-deactivate") {
+      const isActive = actionName === "channel-activate";
+      await db.itemSellingChannel.update({
+        where: { id: channelId },
+        data: { isActive },
+      });
+      return ok(isActive ? "Canal reativado" : "Canal desativado");
+    }
+
     if (actionName === "channel-delete") {
       const channel = await db.itemSellingChannel.findUnique({
         where: { id: channelId },
@@ -143,6 +152,7 @@ export default function AdminCanaisVendaEdit() {
               >
                 {channel?.isMarketplace ? "Marketplace" : "Canal direto"}
               </Badge>
+              <Badge variant="outline">{channel?.isActive ? "Ativo" : "Inativo"}</Badge>
               <Badge variant="outline" className="border-slate-200 bg-white text-slate-600">
                 {linkedPricesCount} preço(s) vinculado(s)
               </Badge>
@@ -245,7 +255,7 @@ export default function AdminCanaisVendaEdit() {
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Uso atual</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Este canal aparece nas telas nativas de venda dos itens e participa da matriz de preços por variação.
+            Quando ativo, este canal aparece nas telas nativas de venda dos itens e participa da matriz de preços por variação.
           </p>
           <div className="mt-4 rounded-lg border border-slate-100 bg-slate-50 px-3 py-3 text-sm text-slate-700">
             <div className="flex items-center justify-between gap-3">
@@ -253,6 +263,19 @@ export default function AdminCanaisVendaEdit() {
               <strong>{linkedPricesCount}</strong>
             </div>
           </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <h3 className="text-sm font-semibold text-slate-700">Status do canal</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Ao desativar, o canal deixa de aparecer nas abas de canais de venda.
+            Os preços e vínculos são preservados e você pode reativá-lo a qualquer momento.
+          </p>
+          <Form method="post" className="mt-4">
+            <Button type="submit" name="_action" value={channel?.isActive ? "channel-deactivate" : "channel-activate"} variant="outline">
+              {channel?.isActive ? "Desativar canal" : "Reativar canal"}
+            </Button>
+          </Form>
         </div>
 
         <div className="rounded-lg border border-red-200 bg-red-50 p-4">

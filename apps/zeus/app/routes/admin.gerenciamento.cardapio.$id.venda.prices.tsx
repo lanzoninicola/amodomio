@@ -42,7 +42,13 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
         return badRequest("Nenhum item encontrado");
     }
 
-    const sellingChannnels = await prismaClient.menuItemSellingChannel.findMany();
+    const inactiveChannels = await prismaClient.itemSellingChannel.findMany({
+        where: { isActive: false },
+        select: { key: true },
+    });
+    const sellingChannnels = await prismaClient.menuItemSellingChannel.findMany({
+        where: { key: { notIn: inactiveChannels.map((channel) => channel.key) } },
+    });
 
 
     const returnedData = Promise.all([

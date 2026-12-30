@@ -1011,6 +1011,7 @@ model ItemSellingChannel {
   key                       String                      @map("key")
   name                      String
   description               String?
+  isActive                  Boolean                     @default(true) @map("is_active")
   feeAmount                 Float                       @default(0) @map("fee_amount")
   taxPerc                   Float                       @default(0) @map("tax_perc")
   onlinePaymentTaxPerc      Float                       @default(0) @map("online_payment_tax_perc")

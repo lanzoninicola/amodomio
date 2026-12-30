@@ -69,7 +69,10 @@ export default function AdminCanaisVendaIndex() {
               <TableRow key={channel.id} className="border-slate-100 hover:bg-slate-50/50">
                 <TableCell className="px-4 py-3">
                   <div className="space-y-1">
-                    <div className="font-medium text-slate-900">{channel.name}</div>
+                    <div className="flex items-center gap-2 font-medium text-slate-900">
+                      {channel.name}
+                      <Badge variant="outline">{channel.isActive ? "Ativo" : "Inativo"}</Badge>
+                    </div>
                     <div className="text-xs text-slate-500">{channel.description || "Sem descrição"}</div>
                   </div>
                 </TableCell>

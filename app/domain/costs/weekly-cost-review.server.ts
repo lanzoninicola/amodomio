@@ -1,3 +1,4 @@
+import { loadWeeklyCostCommercialSheets } from "./weekly-cost-commercial-scope.server";
 import { loadWeeklySellingPriceReview } from "./weekly-selling-price-review.server";
 import prismaClient from "~/lib/prisma/client.server";
 import {
@@ -241,7 +242,9 @@ export async function loadWeeklyCostReview(now = new Date()) {
     ) {
       graphs.set(
         item.itemId,
-        await buildCostImpactGraphForItem(db, item.itemId)
+        await buildCostImpactGraphForItem(db, item.itemId, {
+          activeSheetsOnly: true,
+        })
       );
     }
   }
@@ -250,32 +253,61 @@ export async function loadWeeklyCostReview(now = new Date()) {
       [...graphs.values()].flatMap((graph) => graph.affectedItemCostSheetIds)
     ),
   ];
-  const sheets = sheetIds.length
-    ? await db.itemCostSheet.findMany({
-        where: { id: { in: sheetIds } },
-        select: { id: true, name: true, itemId: true },
-      })
-    : [];
-  const priceReviews = await loadWeeklySellingPriceReview([
-    ...new Set(sheets.map((sheet) => sheet.itemId)),
-  ]);
+  const sheets = await loadWeeklyCostCommercialSheets(db, sheetIds);
+  const items = summary.items.flatMap((item) => {
+    if (item.status !== "rise" && item.status !== "drop") return [];
+    const impacted = new Set(graphs.get(item.itemId)?.affectedItemCostSheetIds);
+    const affectedSheets = sheets.filter((sheet) =>
+      impacted.has(sheet.baseItemCostSheetId ?? sheet.id)
+    );
+    if (!affectedSheets.length) return [];
+    return [
+      {
+        ...item,
+        affectedSheets: affectedSheets.map(({ id, name, itemId }) => ({
+          id,
+          name,
+          itemId,
+        })),
+        // Compatibility field: products are native Items, as in the public menu.
+        affectedMenuItemIds: [
+          ...new Set(affectedSheets.map((sheet) => sheet.itemId)),
+        ],
+      },
+    ];
+  });
+  const priceReviews = await loadWeeklySellingPriceReview(
+    [...new Set(sheets.map((sheet) => sheet.itemId))],
+    sheets
+  );
   return {
     ...summary,
     priceReviews,
     generatedAt: now.toISOString(),
-    items: summary.items.map((item) => ({
-      ...item,
-      affectedSheets: sheets.filter((sheet) =>
-        graphs.get(item.itemId)?.affectedItemCostSheetIds.includes(sheet.id)
-      ),
-      affectedMenuItemIds: graphs.get(item.itemId)?.affectedMenuItemIds ?? [],
-    })),
+    items: items.map((item) => {
+      const affectedSheetIds = new Set(
+        item.affectedSheets.map((sheet) => sheet.id)
+      );
+      const variations = new Set(
+        sheets
+          .filter((sheet) => affectedSheetIds.has(sheet.id))
+          .map((sheet) => `${sheet.itemId}:${sheet.itemVariationId}`)
+      );
+      return {
+        ...item,
+        affectedPrices: priceReviews.filter((row) =>
+          variations.has(`${row.itemId}:${row.itemVariationId}`)
+        ),
+      };
+    }),
     summary: {
-      rises: summary.items.filter((item) => item.status === "rise").length,
-      drops: summary.items.filter((item) => item.status === "drop").length,
-      affectedSheets: sheets.length,
+      rises: items.filter((item) => item.status === "rise").length,
+      drops: items.filter((item) => item.status === "drop").length,
+      affectedSheets: new Set(
+        items.flatMap((item) => item.affectedSheets.map((sheet) => sheet.id))
+      ).size,
       affectedProducts: new Set(
-        [...graphs.values()].flatMap((graph) => graph.affectedMenuItemIds)
+        items.flatMap((item) => item.affectedMenuItemIds)
       ).size,
     },
   };

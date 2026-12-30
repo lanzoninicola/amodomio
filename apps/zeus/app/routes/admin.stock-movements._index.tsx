@@ -3,55 +3,49 @@ import type {
   LoaderFunctionArgs,
   MetaFunction,
 } from "@remix-run/node";
+import { defer } from "@remix-run/node";
 import {
+  Await,
   Form,
   Link,
-  useFetcher,
   useLoaderData,
   useNavigation,
   useSearchParams,
 } from "@remix-run/react";
-import { ChevronLeft, Eye, PlusCircle, Trash2 } from "lucide-react";
+import { ChevronLeft, PlusCircle } from "lucide-react";
+import { Suspense } from "react";
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "~/components/ui/alert-dialog";
+  ItemFilterSelect,
+  type ItemFilterOption,
+} from "~/components/admin/item-filter-select";
+import {
+  StockMovementTableHeader,
+  StockMovementTableRow,
+} from "~/components/admin/stock-movement-table-row";
 import { Separator } from "~/components/ui/separator";
 import Container from "~/components/layout/container/container";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "~/components/ui/table";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { Table, TableBody, TableCell, TableRow } from "~/components/ui/table";
 import { authenticator } from "~/domain/auth/google.server";
 import { itemPrismaEntity } from "~/domain/item/item.prisma.entity.server";
 import { getAvailableItemUnits } from "~/domain/item/item-units.server";
 import {
-  getStockMovementDirectionLabel,
-  getStockMovementTypeLabel,
-  normalizeStockMovementDirection,
-} from "~/domain/stock-movement/stock-movement-types";
-import {
   deleteStockMovement,
-  importStockMovementImportBatchLine,
   listStockMovementImportMovements,
   rollbackStockMovementImportBatchLine,
   setBatchLineIgnored,
   updateStandaloneStockMovement,
-  updateStockMovementImportBatchLineEditableFields,
 } from "~/domain/stock-movement/stock-movement-import.server";
+import { changeStockMovementItem } from "~/domain/stock-movement/stock-movement-change-item.server";
 import { badRequest, ok, serverError } from "~/utils/http-response.server";
 
 export const meta: MetaFunction = () => [
@@ -275,51 +269,6 @@ async function loadMeasurementConversions(db: any) {
     );
 }
 
-function formatDate(value: unknown) {
-  if (!value) return "-";
-  const d = new Date(String(value));
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleString("pt-BR");
-}
-
-function extractSupplierNoteInvoiceDate(row: any) {
-  const note =
-    row?.Line?.metadata?.supplierNote || row?.metadata?.supplierNote || null;
-  return (
-    note?.data_emissao ||
-    note?.dataEntrada ||
-    note?.data_entrada ||
-    note?.dataCadastro ||
-    note?.data_cadastro ||
-    null
-  );
-}
-
-function getMovementCostTotal(row: any) {
-  return row?.Line?.costTotalAmount ?? row?.metadata?.costTotalAmount ?? null;
-}
-
-function formatMoney(value: unknown) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "-";
-  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function formatNumber(value: unknown) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "-";
-  return n.toLocaleString("pt-BR", { maximumFractionDigits: 6 });
-}
-
-function formatDecimal(value: unknown) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "-";
-  return n.toLocaleString("pt-BR", {
-    minimumFractionDigits: 3,
-    maximumFractionDigits: 3,
-  });
-}
-
 function rollbackFailureMessage(result: {
   deleted?: number;
   conflicts?: number;
@@ -362,20 +311,6 @@ function buildPageHref(filters: {
   return `/admin/stock-movements?${searchParams.toString()}`;
 }
 
-function movementLifecycleBadgeClass(deletedAt: unknown) {
-  return deletedAt
-    ? "border-amber-200 bg-amber-50 text-amber-700"
-    : "border-emerald-200 bg-emerald-50 text-emerald-700";
-}
-
-function movementDirectionBadgeClass(direction: unknown) {
-  const normalized = normalizeStockMovementDirection(direction);
-  if (normalized === "exit") return "border-rose-200 bg-rose-50 text-rose-700";
-  if (normalized === "neutral")
-    return "border-violet-200 bg-violet-50 text-violet-700";
-  return "border-sky-200 bg-sky-50 text-sky-700";
-}
-
 export async function loader({ request }: LoaderFunctionArgs) {
   try {
     const url = new URL(request.url);
@@ -394,6 +329,17 @@ export async function loader({ request }: LoaderFunctionArgs) {
         : "active";
     const page = parsePage(url.searchParams.get("page"));
 
+    const items = (itemPrismaEntity.client as any).item.findMany({
+      select: {
+        id: true,
+        name: true,
+        classification: true,
+        purchaseUm: true,
+        consumptionUm: true,
+      },
+      orderBy: { name: "asc" },
+    }) as Promise<ItemFilterOption[]>;
+
     const result = await listStockMovementImportMovements({
       q,
       movementId,
@@ -408,18 +354,22 @@ export async function loader({ request }: LoaderFunctionArgs) {
       pageSize: PAGE_SIZE,
     });
 
-    return ok({
-      ...result,
-      filters: {
-        q,
-        movementId,
-        lineId,
-        supplier,
-        item,
-        itemId,
-        from,
-        to,
-        status,
+    return defer({
+      status: 200,
+      payload: {
+        ...result,
+        items,
+        filters: {
+          q,
+          movementId,
+          lineId,
+          supplier,
+          item,
+          itemId,
+          from,
+          to,
+          status,
+        },
       },
     });
   } catch (error) {
@@ -454,6 +404,21 @@ export async function action({ request }: ActionFunctionArgs) {
       if (!movement) return badRequest("Movimentação inválida");
       batchId = str(movement.importBatchId);
       lineId = str(movement.importLineId);
+    }
+
+    // Edits, and anything on a detached movement, ignore the import.
+    const current = movementId
+      ? await (itemPrismaEntity.client as any).stockMovement.findUnique({
+          where: { id: movementId },
+          select: { itemId: true, metadata: true },
+        })
+      : null;
+    if (
+      _action === "movement-edit-line" ||
+      current?.metadata?.detachedFromImport
+    ) {
+      batchId = "";
+      lineId = "";
     }
 
     if (_action === "movement-delete") {
@@ -582,7 +547,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const db = itemPrismaEntity.client as any;
 
-    if (!batchId || !lineId) {
+    {
       if (!movementId) return badRequest("Movimentação inválida");
       const selectedItem = mappedItemId
         ? await db.item.findUnique({
@@ -618,6 +583,14 @@ export async function action({ request }: ActionFunctionArgs) {
           }`
         );
       }
+      if (mappedItemId && current && mappedItemId !== current.itemId) {
+        await changeStockMovementItem({
+          movementId,
+          itemId: mappedItemId,
+          actor,
+          rememberItem: formData.get("rememberItem") === "on",
+        });
+      }
       await updateStandaloneStockMovement({
         movementId,
         actor,
@@ -635,6 +608,7 @@ export async function action({ request }: ActionFunctionArgs) {
             conversion?.targetUnit || targetUnit || movementUnit || ""
           ).trim() || null,
         costTotalAmount,
+        rawCostAmount: Number(costAmount),
         conversionSource: conversion?.conversionSource || null,
         conversionFactorUsed: conversion?.conversionFactorUsed ?? null,
         manualConversionFactor,
@@ -648,120 +622,9 @@ export async function action({ request }: ActionFunctionArgs) {
         message: "Movimentação atualizada.",
       });
     }
-
-    const previousLine = await db.stockMovementImportBatchLine.findUnique({
-      where: { id: lineId },
-      select: { appliedAt: true, rolledBackAt: true },
-    });
-
-    await updateStockMovementImportBatchLineEditableFields({
-      batchId,
-      lineId,
-      actor,
-      movementAt,
-      ingredientName,
-      motivo: str(formData.get("motivo")) || null,
-      identification: str(formData.get("identification")) || null,
-      invoiceNumber: str(formData.get("invoiceNumber")) || null,
-      supplierId: str(formData.get("supplierId")) || null,
-      supplierName: str(formData.get("supplierName")) || null,
-      supplierCnpj: str(formData.get("supplierCnpj")) || null,
-      qtyEntry,
-      unitEntry: movementUnit,
-      qtyConsumption,
-      unitConsumption: movementUnit,
-      movementUnit,
-      costAmount,
-      costTotalAmount,
-      observation: str(formData.get("observation")) || null,
-      mappedItemId,
-      manualConversionFactor,
-    });
-
-    let importedLine = false;
-    if (previousLine?.rolledBackAt || !previousLine?.appliedAt) {
-      const importResult = await importStockMovementImportBatchLine({
-        batchId,
-        lineId,
-        actor,
-      });
-      importedLine = importResult.imported > 0;
-    }
-
-    return ok({
-      updatedLineId: lineId,
-      importedLine,
-      message: importedLine
-        ? "Linha atualizada e reaplicada no estoque. O histórico do item já foi atualizado."
-        : undefined,
-    });
   } catch (error) {
     return serverError(error);
   }
-}
-
-function DeleteStockMovementButton({ row }: { row: any }) {
-  const fetcher = useFetcher<any>();
-  const isDeleting = fetcher.state !== "idle";
-  const isImportLinked = Boolean(row.batchId && row.lineId);
-  const isDeleted = Boolean(row.deletedAt);
-
-  if (isDeleted) {
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled
-        className="h-8 w-8 p-0 text-slate-300"
-      >
-        <Trash2 size={15} />
-      </Button>
-    );
-  }
-
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 w-8 border-rose-200 p-0 text-rose-700 hover:bg-rose-50"
-          title="Eliminar movimentação"
-          aria-label="Eliminar movimentação"
-        >
-          <Trash2 size={15} />
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Eliminar movimentação de estoque?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {isImportLinked
-              ? "Esta movimentação está vinculada a um lote de importação. Ao eliminar, a linha do lote será atualizada e ficará pronta para importar novamente."
-              : "Esta movimentação será marcada como eliminada e deixará de contar no histórico ativo de custos."}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <fetcher.Form method="post" action="/admin/stock-movements?index">
-          <input type="hidden" name="_action" value="movement-delete" />
-          <input type="hidden" name="movementId" value={row.id} />
-          {row.batchId ? (
-            <input type="hidden" name="batchId" value={row.batchId} />
-          ) : null}
-          {row.lineId ? (
-            <input type="hidden" name="lineId" value={row.lineId} />
-          ) : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel type="button">Cancelar</AlertDialogCancel>
-            <Button type="submit" variant="destructive" disabled={isDeleting}>
-              {isDeleting ? "Eliminando..." : "Eliminar"}
-            </Button>
-          </AlertDialogFooter>
-        </fetcher.Form>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
 }
 
 export default function AdminStockMovementsRoute() {
@@ -850,91 +713,136 @@ export default function AdminStockMovementsRoute() {
 
         <section>
           <Form
+            key={searchParams.toString()}
             method="get"
             className="grid gap-3 md:grid-cols-2 xl:grid-cols-6"
           >
-            {filters.itemId ? (
-              <input type="hidden" name="itemId" value={filters.itemId} />
-            ) : null}
             <div className="xl:col-span-2">
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <Label
+                htmlFor="q"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 Busca geral
-              </label>
+              </Label>
               <Input
+                id="q"
                 name="q"
                 defaultValue={filters.q}
                 placeholder="documento, lote, fornecedor ou ingrediente"
-                className="h-9 border-0 border-b border-slate-200 rounded-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:border-slate-400"
+                className="h-9"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <Label
+                htmlFor="movementId"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 Movimentação ID
-              </label>
+              </Label>
               <Input
+                id="movementId"
                 name="movementId"
                 defaultValue={filters.movementId}
                 placeholder="ID exato da movimentação"
-                className="h-9 border-0 border-b border-slate-200 rounded-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:border-slate-400"
+                className="h-9"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <Label
+                htmlFor="supplier"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 Fornecedor
-              </label>
+              </Label>
               <Input
+                id="supplier"
                 name="supplier"
                 defaultValue={filters.supplier}
                 placeholder="Nome do fornecedor"
-                className="h-9 border-0 border-b border-slate-200 rounded-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:border-slate-400"
+                className="h-9"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Produto
-              </label>
-              <Input
-                name="item"
-                defaultValue={filters.item}
-                placeholder="Item ou ingrediente"
-                className="h-9 border-0 border-b border-slate-200 rounded-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:border-slate-400"
-              />
+              <Label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
+                Item
+              </Label>
+              <Suspense
+                fallback={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-9 w-full justify-start font-normal"
+                    disabled
+                  >
+                    Carregando itens...
+                  </Button>
+                }
+              >
+                <Await
+                  resolve={payload.items}
+                  errorElement={
+                    <p className="text-sm text-red-600">
+                      Erro ao carregar itens.
+                    </p>
+                  }
+                >
+                  {(items: ItemFilterOption[]) => (
+                    <ItemFilterSelect
+                      items={items || []}
+                      name="itemId"
+                      defaultValue={filters.itemId}
+                    />
+                  )}
+                </Await>
+              </Suspense>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <Label
+                htmlFor="from"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 De
-              </label>
+              </Label>
               <Input
+                id="from"
                 name="from"
                 type="date"
                 defaultValue={filters.from}
-                className="h-9 border-0 border-b border-slate-200 rounded-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:border-slate-400"
+                className="h-9"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <Label
+                htmlFor="to"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 Até
-              </label>
+              </Label>
               <Input
+                id="to"
                 name="to"
                 type="date"
                 defaultValue={filters.to}
-                className="h-9 border-0 border-b border-slate-200 rounded-none bg-transparent px-0 shadow-none focus-visible:ring-0 focus-visible:border-slate-400"
+                className="h-9"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Status
-              </label>
-              <select
-                name="status"
-                defaultValue={filters.status}
-                className="h-9 w-full border-0 border-b border-slate-200 bg-transparent px-0 text-sm text-slate-700 focus:outline-none focus:border-slate-400"
+              <Label
+                htmlFor="status"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-400"
               >
-                <option value="active">Somente ativas</option>
-                <option value="deleted">Somente eliminadas</option>
-                <option value="all">Todas</option>
-              </select>
+                Status
+              </Label>
+              <Select name="status" defaultValue={filters.status}>
+                <SelectTrigger id="status" className="h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">Somente ativas</SelectItem>
+                  <SelectItem value="deleted">Somente eliminadas</SelectItem>
+                  <SelectItem value="all">Todas</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <Separator className="xl:col-span-6" />
             <div className="flex items-center gap-2 xl:col-span-6">
@@ -954,24 +862,7 @@ export default function AdminStockMovementsRoute() {
         <section className="rounded-xl border border-slate-200 bg-white">
           <div className="overflow-auto rounded-xl">
             <Table className="min-w-[1320px]">
-              <TableHeader className="bg-slate-50/80">
-                <TableRow className="hover:bg-slate-50/80">
-                  <TableHead className="px-3 py-2 text-xs">
-                    Movimentação
-                  </TableHead>
-                  <TableHead className="px-3 py-2 text-xs">
-                    Fornecedor / Documento
-                  </TableHead>
-                  <TableHead className="px-3 py-2 text-xs">Produto</TableHead>
-                  <TableHead className="px-3 py-2 text-xs">Direção</TableHead>
-                  <TableHead className="px-3 py-2 text-xs">
-                    Quantidade
-                  </TableHead>
-                  <TableHead className="px-3 py-2 text-xs">Custo</TableHead>
-                  <TableHead className="px-3 py-2 text-xs">Origem</TableHead>
-                  <TableHead className="px-3 py-2 text-xs">Ações</TableHead>
-                </TableRow>
-              </TableHeader>
+              <StockMovementTableHeader />
               <TableBody>
                 {rows.length === 0 ? (
                   <TableRow>
@@ -985,158 +876,11 @@ export default function AdminStockMovementsRoute() {
                   </TableRow>
                 ) : (
                   rows.map((row) => (
-                    <TableRow
+                    <StockMovementTableRow
                       key={row.id}
-                      className="border-slate-100 align-top"
-                    >
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        <div className="font-medium text-slate-900">
-                          {formatDate(row.movementAt)}
-                        </div>
-                        <div className="text-slate-500">
-                          lançado em {formatDate(row.appliedAt)}
-                        </div>
-                        <div className="text-slate-400">mov. {row.id}</div>
-                        <div className="text-slate-400">
-                          linha {row.Line?.rowNumber ?? "-"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        <div className="font-medium text-slate-900">
-                          {row.supplierName || "Sem fornecedor"}
-                        </div>
-                        <div className="text-slate-500">
-                          Doc. {row.invoiceNumber || "-"}
-                        </div>
-                        <div className="text-slate-400">
-                          {extractSupplierNoteInvoiceDate(row)
-                            ? `NF em ${formatDate(
-                                extractSupplierNoteInvoiceDate(row)
-                              )}`
-                            : "data NF indisponível"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        {row.itemId && row.Item?.name ? (
-                          <Link
-                            to={`/admin/items/${row.itemId}`}
-                            className="font-medium text-slate-900 hover:underline"
-                          >
-                            {row.Item.name}
-                          </Link>
-                        ) : (
-                          <div className="font-medium text-slate-900">
-                            {row.Item?.name || "Item removido"}
-                          </div>
-                        )}
-                        <div className="text-slate-500">
-                          origem: {row.Line?.ingredientName || "-"}
-                        </div>
-                        <div className="text-slate-400">
-                          {row.Item?.classification || "-"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-3 py-3 text-xs">
-                        <Badge
-                          variant="outline"
-                          className={movementDirectionBadgeClass(row.direction)}
-                        >
-                          {getStockMovementDirectionLabel(row.direction)}
-                        </Badge>
-                        <div className="mt-1 text-slate-500">
-                          {getStockMovementTypeLabel(
-                            row.movementType || "manual"
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        <div className="font-medium text-slate-900">
-                          {formatDecimal(
-                            row.quantityAmount ??
-                              row.Line?.qtyEntry ??
-                              row.Line?.qtyConsumption
-                          )}{" "}
-                          {row.quantityUnit ||
-                            row.Line?.unitEntry ||
-                            row.Line?.unitConsumption ||
-                            ""}
-                        </div>
-                        {row.Line ? (
-                          <div className="text-slate-500">
-                            origem:{" "}
-                            {formatDecimal(
-                              row.Line?.qtyEntry ?? row.Line?.qtyConsumption
-                            )}{" "}
-                            {row.Line?.unitEntry ||
-                              row.Line?.unitConsumption ||
-                              ""}
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        <div className="font-medium text-slate-900">
-                          {formatMoney(row.newCostAtImport)} /{" "}
-                          {row.newCostUnitAtImport || row.movementUnit || "-"}
-                        </div>
-                        <div className="text-slate-500">
-                          total: {formatMoney(getMovementCostTotal(row))}
-                        </div>
-                        <div className="text-slate-400">
-                          antes: {formatMoney(row.lastCostAtImport)} /{" "}
-                          {row.lastCostUnitAtImport || "-"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        <div className="flex flex-col gap-2">
-                          <div>
-                            <Badge
-                              variant="outline"
-                              className="border-slate-200 bg-slate-50 text-slate-700"
-                            >
-                              {getStockMovementTypeLabel(
-                                row.movementType || "manual"
-                              )}
-                            </Badge>
-                          </div>
-                          {row.batchId ? (
-                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-2">
-                              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                                Lote
-                              </div>
-                              <Link
-                                to={`/admin/import-stock-movements/${row.batchId}`}
-                                className="mt-0.5 block font-medium text-slate-900 hover:underline"
-                              >
-                                {row.Batch?.name || row.batchId}
-                              </Link>
-                            </div>
-                          ) : (
-                            <div className="rounded-lg border border-dashed border-slate-200 px-2.5 py-2 text-slate-500">
-                              Origem sem lote vinculado
-                            </div>
-                          )}
-                          <div className="text-slate-400">
-                            item ID: {row.itemId}
-                          </div>
-                        </div>
-                      </TableCell>
-
-                      <TableCell className="px-3 py-3 text-xs text-slate-700">
-                        <div className="flex items-center gap-2">
-                          <Link
-                            to={`/admin/stock-movements/${
-                              row.id
-                            }?returnTo=${encodeURIComponent(currentPath)}`}
-                            className="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                            title="Editar movimentação"
-                            aria-label="Editar movimentação"
-                          >
-                            <Eye size={16} />
-                          </Link>
-                          <DeleteStockMovementButton row={row} />
-                        </div>
-                      </TableCell>
-                    </TableRow>
+                      row={row}
+                      returnTo={currentPath}
+                    />
                   ))
                 )}
               </TableBody>

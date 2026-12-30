@@ -70,6 +70,19 @@ export async function loadLatestWeeklyCostReport(now = new Date()) {
   return decodeSnapshot(saved, now);
 }
 
+export async function loadWeeklyCostReportHistory() {
+  const rows = await prisma.wppEvent.findMany({
+    where: { type: REPORT_EVENT_TYPE },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 30,
+    select: { id: true, createdAt: true },
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    savedAt: row.createdAt.toISOString(),
+  }));
+}
+
 export async function loadWeeklyCostReportById(id: string, now = new Date()) {
   const saved = await prisma.wppEvent.findFirst({
     where: { id, type: REPORT_EVENT_TYPE },

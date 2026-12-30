@@ -95,11 +95,27 @@ describe("weekly WhatsApp report", () => {
     expect(mocks.send.mock.calls[0].slice(0, 2)).toEqual(["POST", "send-text"]);
     expect(mocks.send.mock.calls[1][2]).toMatchObject({
       phone: "5544999999999",
-      fileName: "custos-semana-2026-12-21.txt",
+      fileName: "custos-semana-2026-12-21.html",
     });
     expect(mocks.send.mock.calls[1][2].document).toMatch(
-      /^data:text\/plain;base64,/
+      /^data:text\/html;base64,/
     );
+  });
+  it("still attaches the HTML report when there are no relevant changes", async () => {
+    const data = report();
+    data.summary.rises = 0;
+    data.summary.drops = 0;
+    data.items = [];
+    expect(await deliverWeeklyCostReview(data, 1)).toMatchObject({ attachment: true });
+    expect(mocks.send.mock.calls[1][1]).toBe("send-document/html");
+    const body = mocks.send.mock.calls[1][2].document.split(",")[1];
+    expect(Buffer.from(body, "base64").toString("utf8")).toContain("Nenhuma variação relevante");
+  });
+  it("gives explicit reruns separate text and attachment claims", async () => {
+    await deliverWeeklyCostReview(report(), 1, [], "rerun-job");
+    expect(mocks.create.mock.calls.map(([args]) => args.data.payload.key)).toEqual([
+      "rerun-job:5544999999999:text", "rerun-job:5544999999999:attachment",
+    ]);
   });
   it("skips delivery when disabled and rejects unsupported providers", async () => {
     mocks.settings.mockResolvedValueOnce({ enabled: false });

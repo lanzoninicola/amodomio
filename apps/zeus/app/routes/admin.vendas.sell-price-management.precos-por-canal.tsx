@@ -81,7 +81,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       dnaHelpSetting,
       profitPriceHelpSetting,
     ] = await Promise.all([
-      db.itemSellingChannel.findMany({ orderBy: [{ sortOrderIndex: "asc" }] }),
+      db.itemSellingChannel.findMany({ where: { isActive: true }, orderBy: [{ sortOrderIndex: "asc" }] }),
       authenticator.isAuthenticated(request),
       listSizeMapByKey(),
       menuItemSellingPriceUtilityEntity.getSellingPriceConfig(),

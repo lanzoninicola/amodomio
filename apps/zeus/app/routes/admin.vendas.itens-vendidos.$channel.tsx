@@ -1,15 +1,18 @@
 import {
   redirect,
+  defer,
   type ActionFunctionArgs,
   type LoaderFunctionArgs,
   type MetaFunction,
 } from "@remix-run/node";
 import {
   Form,
+  Await,
   Link,
   useFetcher,
   useLoaderData,
   useNavigate,
+  useSearchParams,
 } from "@remix-run/react";
 import {
   AlertTriangle,
@@ -21,6 +24,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   CheckCircle2,
+  CircleHelp,
   Download,
   ListFilter,
   ListOrdered,
@@ -28,11 +32,14 @@ import {
   Pizza,
   RefreshCw,
   Search,
+  LayoutGrid,
+  List,
   SlidersHorizontal,
   XCircle,
 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, Suspense, useEffect, useState } from "react";
 import { Badge } from "~/components/ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -65,7 +72,8 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { menuItemSellingPriceUtilityEntity } from "~/domain/cardapio/menu-item-selling-price-utility.entity";
-import { pickLatestActiveSheet } from "~/domain/item/item-selling-price-calculation.server";
+import { computeNativeItemSellingPriceBreakdown, listSizeMapByKey, pickLatestActiveSheet, resolveVariationSizeKey } from "~/domain/item/item-selling-price-calculation.server";
+import { calculateSellingPriceProfit, getSellingPriceMarginBand, type SellingPriceMarginBand } from "~/domain/item/item-selling-price-review";
 import {
   MENU_ENGINEERING_TAG_NAMES,
   type MenuEngineeringTagDisplay,
@@ -75,7 +83,11 @@ import { toast } from "~/components/ui/use-toast";
 import prismaClient from "~/lib/prisma/client.server";
 import { badRequest, ok, serverError } from "~/utils/http-response.server";
 
-const PAGE_SIZE = 20;
+import { MenuProfitabilityView, type ProfitabilitySummary } from "~/components/admin/menu-profitability";
+import { compareProfitabilitySizes, profitabilityStatus, recommendedMenuPrice, type ProfitabilityVariation, type MenuCostRadar } from "~/domain/item/menu-profitability";
+import { loadMenuProfitabilityRadar } from "~/domain/costs/menu-profitability-radar.server";
+
+const PAGE_SIZE = 24;
 const ITEM_VISIBILITY_FILTERS = ["visible", "hidden", "all"] as const;
 const EXPORT_VISIBILITY_FILTERS = ["all", "visible", "hidden"] as const;
 const EXPORT_FORMATS = ["all", "commercial"] as const;
@@ -139,6 +151,7 @@ type SellingRow = {
     costAmount: number | null;
     updatedAt: string | null;
   }>;
+  profits: Array<ProfitabilityVariation & { band: SellingPriceMarginBand }>;
   referenceVariationName: string | null;
   referencePriceAmount: number | null;
   referenceBaseDnaCostAmount: number | null;
@@ -430,8 +443,10 @@ function buildPageHref(params: {
   menuEngineeringTag?: string;
   sort: ListSortOption;
   page?: number;
+  view?: string;
 }) {
   const searchParams = new URLSearchParams();
+  if (params.view === "table" || params.view === "catalog") searchParams.set("view", params.view);
   if (params.q) searchParams.set("q", params.q);
   if (params.status) searchParams.set("status", params.status);
   if (params.tagId) searchParams.set("tagId", params.tagId);
@@ -595,6 +610,7 @@ function mapSellingRow(
     hasActiveCostSheet: (item.ItemCostSheet || []).length > 0,
     activeCostSheetId: activeCostSheetId ? String(activeCostSheetId) : null,
     variationCosts,
+    profits: [],
     referenceVariationName:
       referencePrice?.ItemVariation?.Variation?.name || null,
     referencePriceAmount,
@@ -1106,13 +1122,19 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     const sort = parseListSort(url.searchParams.get("sort"));
     const requestedPage = parsePage(url.searchParams.get("page"));
 
-    const [channels, tags, sellingPriceConfig] = await Promise.all([
+    const [channels, tags, sellingPriceConfig, sizeMap] = await Promise.all([
       db.itemSellingChannel.findMany({
+        where: { isActive: true },
         select: {
           id: true,
           key: true,
           name: true,
           description: true,
+          targetMarginPerc: true,
+          taxPerc: true,
+          feeAmount: true,
+          isMarketplace: true,
+          onlinePaymentTaxPerc: true,
           sortOrderIndex: true,
         },
         orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
@@ -1128,6 +1150,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
         orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
       }),
       menuItemSellingPriceUtilityEntity.getSellingPriceConfig(),
+      listSizeMapByKey(),
     ]);
     const dnaPercentage = Number(sellingPriceConfig.dnaPercentage || 0);
     const selectedTag =
@@ -1390,6 +1413,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
                 Variation: {
                   select: {
                     name: true,
+                    code: true,
                   },
                 },
               },
@@ -1402,14 +1426,43 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     });
 
     const sortedRows: SellingRow[] = (items || [])
-      .map((item: any) =>
-        mapSellingRow(
+      .map((item: any) => {
+        const row = mapSellingRow(
           item,
           String(selectedChannel.id),
           cardapioChannel?.id ? String(cardapioChannel.id) : null,
           dnaPercentage
-        )
-      )
+        );
+        row.profits = (item.ItemSellingPriceVariation || []).map((price: any) => {
+          const variation = price.ItemVariation?.Variation;
+          const sheet = pickLatestActiveSheet((item.ItemCostSheet || []).filter(
+            (sheet: any) => sheet.itemVariationId === price.itemVariationId
+          ));
+          const sizeKey = resolveVariationSizeKey({ variationCode: variation?.code, variationName: variation?.name });
+          const breakdown = sheet ? computeNativeItemSellingPriceBreakdown({
+            channel: selectedChannel,
+            itemCostAmount: Number(sheet.costAmount || 0),
+            sellingPriceConfig,
+            size: sizeKey ? sizeMap.get(sizeKey) || null : null,
+          }) : null;
+          const profit = breakdown ? calculateSellingPriceProfit({ priceAmount: Number(price.priceAmount || 0), breakdown }) : null;
+          const variableRate = profit ? profit.dnaPerc + (selectedChannel.isMarketplace ? profit.channelTaxPerc : 0) : null;
+          return {
+            variationId: String(price.itemVariationId),
+            name: variation?.name || "Variação",
+            sizeKey,
+            targetMargin: Number(selectedChannel.targetMarginPerc || 0),
+            baseCostAmount: profit?.baseCostAmount ?? null,
+            variableRate,
+            recommendedPrice: profit && variableRate != null ? recommendedMenuPrice(profit.baseCostAmount, variableRate, Number(selectedChannel.targetMarginPerc || 0)) : null,
+            price: Number(price.priceAmount || 0),
+            profitAmount: profit?.profitAmount ?? null,
+            profitPerc: profit?.profitPerc ?? null,
+            band: getSellingPriceMarginBand(profit?.profitPerc ?? null),
+          };
+        }).sort(compareProfitabilitySizes);
+        return row;
+      })
       .sort((a, b) => {
         if (sort === "updatedAt") return 0;
         if (sort === "name") return compareByName(a, b);
@@ -1419,7 +1472,15 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       });
     const rows = sortedRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-    return ok({
+    const profitabilitySummary: ProfitabilitySummary = { raise: 0, healthy: 0, missing: 0 };
+    for (const row of sortedRows) {
+      const health = profitabilityStatus(row.profits);
+      profitabilitySummary[!row.commerciallyReady || row.channelPriceEntries < row.totalVariations ? "missing" : health]++;
+    }
+    // The saved Radar is independent of the existing catalog queries and does not block the cards.
+    const radar = loadMenuProfitabilityRadar(String(selectedChannel.key || ""), sortedRows.map((row) => row.id));
+    return defer({ status: 200, message: "Ok", radar, payload: {
+      profitabilitySummary,
       filters: {
         q,
         tagId: selectedTag ? String(selectedTag.id) : "",
@@ -1447,19 +1508,127 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
         publishedInChannel: pricedInChannel,
         upcomingItems,
       },
-    });
+    } });
   } catch (error) {
     return serverError(error);
   }
 }
 
+const PROFIT_BANDS: Record<SellingPriceMarginBand, { label: string; className: string }> = {
+  negative: { label: "Crítico · < 0%", className: "bg-red-100 text-red-800" },
+  "0-5": { label: "Baixo · 0–5%", className: "bg-orange-100 text-orange-800" },
+  "5-10": { label: "Médio · 5–10%", className: "bg-yellow-100 text-yellow-900" },
+  "10-15": { label: "Bom · 10–15%", className: "bg-lime-100 text-emerald-950" },
+  "above-15": { label: "Excelente · ≥ 15%", className: "bg-emerald-900 text-white" },
+  "no-data": { label: "Sem dados", className: "bg-slate-100 text-slate-500" },
+};
+
+function SellingItemCard({ row }: { row: SellingRow }) {
+  return (
+    <article className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-1 flex-col gap-3 p-3">
+        <div>
+          <Link to={`/admin/items/${row.id}`} className="break-words font-semibold text-slate-950 hover:underline">{row.name}</Link>
+          <p className="mt-1 text-xs text-slate-500">{row.groupName || row.sellingCategoryName || row.categoryName || "Sem grupo comercial"}</p>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <Badge variant="outline">{row.channelVisible ? "Visível" : "Oculto"}</Badge>
+          {!row.active ? <Badge variant="destructive">Inativo</Badge> : null}
+          {row.upcoming ? <Badge variant="outline">Lançamento</Badge> : null}
+          {!row.commerciallyReady ? <Badge variant="outline" className="border-amber-200 text-amber-700">Pendência comercial</Badge> : null}
+          {row.menuEngineeringTag ? <Badge variant="outline" style={{ color: row.menuEngineeringTag.colorHEX }}>{row.menuEngineeringTag.title}</Badge> : null}
+        </div>
+        <div>
+          <p className="text-xs text-slate-500">Preço de referência · {row.referenceVariationName || "Sem variação"}</p>
+          <p className="text-xl font-semibold tracking-tight">{formatMoney(row.referencePriceAmount)}</p>
+        </div>
+        <dl className="space-y-1 text-xs">
+          <div className="flex justify-between gap-2"><dt className="text-slate-500">Ficha técnica</dt><dd>{formatMoney(row.referenceBaseCostAmount)}</dd></div>
+          <div className="flex justify-between gap-2"><dt className="text-slate-500">Ficha / venda</dt><dd className={getCostPercentageClass(row.referenceCostPercentage)}>{formatPercent(row.referenceCostPercentage)}</dd></div>
+          <div className="flex justify-between gap-2"><dt className="text-slate-500">DNA ({formatPercent(row.referenceDnaPercentage)})</dt><dd>{formatMoney(row.referenceDnaAmount)}</dd></div>
+          <div className="flex justify-between gap-2"><dt className="text-slate-500">Variações / preços</dt><dd>{row.totalVariations} / {row.channelPriceEntries}</dd></div>
+        </dl>
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium text-slate-600">Custos por variação</summary>
+          <ul className="mt-2 space-y-2">
+            {row.variationCosts.map((variation) => <li key={variation.variationId} className="flex justify-between gap-2">
+              <span>{variation.variationName}{variation.isReference ? " (ref.)" : ""}</span>
+              {variation.costSheetId ? <Link className="shrink-0 hover:underline" to={`/admin/item-cost-sheets/${variation.costSheetId}/custos`}>{formatMoney(variation.costAmount)}</Link> : <span className="text-amber-700">Sem ficha</span>}
+            </li>)}
+          </ul>
+        </details>
+        <div className="mt-auto space-y-2 border-t border-slate-100 pt-2">
+          <div className="grid grid-cols-2 items-center gap-2">
+            <Link to={`/admin/items/${row.id}/item-cost-sheets`} className={`text-xs hover:underline ${row.hasActiveCostSheet ? "text-emerald-700" : "text-amber-700"}`}>
+              {row.hasActiveCostSheet ? `${row.activeCostSheetCount} ficha(s) ativa(s)` : "Sem ficha técnica ativa"}
+            </Link>
+            <div className="flex justify-end">
+              <RecalculateCostSheetButton itemCostSheetId={row.activeCostSheetId} itemName={row.name} />
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-400">Atualizado: {formatDate(row.updatedAt)}</p>
+        </div>
+      </div>
+      <div className="space-y-2 border-t border-slate-200 bg-slate-50 p-3">
+        <div className="flex items-center gap-1">
+          <Link to="/admin/vendas/sell-price-management/faixas-lucro" className="text-xs font-semibold text-slate-700 hover:underline">Faixas de lucro</Link>
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" aria-label="Sobre as faixas de lucro" className="rounded p-1 text-slate-500 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500">
+                <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="text-xs">
+              Por variação, neste canal. Inclui DNA e taxas aplicáveis.
+            </PopoverContent>
+          </Popover>
+        </div>
+        {row.profits.length === 0 ? <p className="text-xs text-slate-500">Sem preços neste canal</p> : (
+          <div className="grid grid-cols-4 gap-1">
+            {row.profits.map((profit) => {
+              const sizeName = profit.name.replace(/^tamanho\s+/i, "").trim();
+              const abbreviation = sizeName.charAt(0).toLocaleUpperCase("pt-BR");
+              return (
+                <Popover key={profit.variationId}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`${profit.name}: ${formatPercent(profit.profitPerc)}. Ver detalhes do lucro`}
+                      className={`flex min-w-0 flex-col items-center gap-1 rounded-md px-1 py-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 ${PROFIT_BANDS[profit.band].className}`}
+                    >
+                      <span>{abbreviation}</span>
+                      <span className="whitespace-nowrap">{formatPercent(profit.profitPerc)}</span>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent className={`space-y-2 text-xs ${PROFIT_BANDS[profit.band].className}`}>
+                    <div className="flex justify-between gap-2 font-medium">
+                      <span>{profit.name}</span>
+                      <span>{formatPercent(profit.profitPerc)}</span>
+                    </div>
+                    <p>{PROFIT_BANDS[profit.band].label}</p>
+                    <p>Venda {formatMoney(profit.price)} · Lucro {formatMoney(profit.profitAmount)}</p>
+                  </PopoverContent>
+                </Popover>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export default function AdminVendasItensVendidosPage() {
   const loaderData = useLoaderData<typeof loader>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get("view") === "table" ? "table" : searchParams.get("view") === "catalog" ? "catalog" : "strategic";
   const hasLoaderError = Boolean(
     loaderData?.status && loaderData.status >= 400
   );
   type LoaderPayload = {
+    radar?: Promise<MenuCostRadar>;
+    profitabilitySummary?: ProfitabilitySummary;
     filters: {
       q: string;
       tagId: string;
@@ -1485,6 +1654,8 @@ export default function AdminVendasItensVendidosPage() {
   };
   const rawPayload = (loaderData?.payload || {}) as Partial<LoaderPayload>;
   const payload: LoaderPayload = {
+    radar: (loaderData as unknown as { radar?: Promise<MenuCostRadar> }).radar,
+    profitabilitySummary: rawPayload.profitabilitySummary,
     filters: {
       q: "",
       tagId: "",
@@ -1543,6 +1714,7 @@ export default function AdminVendasItensVendidosPage() {
         menuEngineeringTag:
           next.menuEngineeringTag ?? currentMenuEngineeringTag,
         sort: next.sort ?? currentSort,
+        view,
         page: 1,
       })
     );
@@ -1612,11 +1784,10 @@ export default function AdminVendasItensVendidosPage() {
 
             <div className="space-y-1">
               <h1 className="text-xl font-semibold tracking-tight text-slate-950">
-                Itens vendidos
+                {view === "strategic" ? "Rentabilidade do cardápio" : "Itens vendidos"}
               </h1>
               <p className="text-sm text-slate-500">
-                Visão comercial dos itens por canal. Aqui o recorte é venda, não
-                estoque.
+                {view === "strategic" ? "Lucro por tamanho e oportunidades de reajuste por canal." : "Visão comercial dos itens por canal."}
               </p>
             </div>
           </div>
@@ -1839,6 +2010,7 @@ export default function AdminVendasItensVendidosPage() {
 
       <section className="space-y-4">
         <Form method="get" className="flex flex-wrap items-center gap-6">
+          <input type="hidden" name="view" value={view} />
           <div className="relative flex min-w-[260px] flex-1 items-center">
             <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
             <input
@@ -1994,6 +2166,7 @@ export default function AdminVendasItensVendidosPage() {
                     tagId: currentTagId,
                     menuEngineeringTag: currentMenuEngineeringTag,
                     sort: currentSort,
+                      view,
                   })}
                   className={`relative flex flex-col items-start px-4 py-3 text-sm transition-colors ${
                     isActive
@@ -2017,15 +2190,35 @@ export default function AdminVendasItensVendidosPage() {
               );
             })}
           </div>
-          <button
-            type="button"
-            className="mb-2 rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            title="Colunas"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-          </button>
+          <div className="mb-2 flex shrink-0 gap-1" role="group" aria-label="Visualização dos itens">
+            {(["strategic", "catalog", "table"] as const).map((mode) => (
+              <Button key={mode} type="button" size="sm" variant={view === mode ? "default" : "outline"}
+                aria-pressed={view === mode}
+                onClick={() => setSearchParams((current) => {
+                  const next = new URLSearchParams(current);
+                  if (mode !== "strategic") next.set("view", mode);
+                  else next.delete("view");
+                  return next;
+                })}>
+                {mode === "strategic" ? <BarChart3 className="mr-1 h-4 w-4" /> : mode === "catalog" ? <LayoutGrid className="mr-1 h-4 w-4" /> : <List className="mr-1 h-4 w-4" />}
+                {mode === "strategic" ? "Estratégica" : mode === "catalog" ? "Cadastro" : "Tabela"}
+              </Button>
+            ))}
+          </div>
         </div>
 
+        {view === "strategic" ? (
+          <Suspense fallback={<MenuProfitabilityView rows={rows} summary={payload.profitabilitySummary || { raise: 0, healthy: 0, missing: 0 }} loading />}>
+            <Await resolve={payload.radar} errorElement={<MenuProfitabilityView rows={rows} summary={payload.profitabilitySummary || { raise: 0, healthy: 0, missing: 0 }} radar={{ state: "error", reportId: null, savedAt: null, current: false, partial: false, byItem: {} }} />}>
+              {(radar: MenuCostRadar | undefined) => <MenuProfitabilityView rows={rows} summary={payload.profitabilitySummary || { raise: 0, healthy: 0, missing: 0 }} radar={radar} />}
+            </Await>
+          </Suspense>
+        ) : view === "catalog" ? (
+          <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            {rows.length === 0 ? <p className="col-span-full py-10 text-center text-sm text-slate-500">Nenhum item encontrado para este canal com os filtros atuais.</p> : null}
+            {rows.map((row) => <SellingItemCard key={row.id} row={row} />)}
+          </div>
+        ) : (
         <div className="overflow-hidden bg-white">
           <Table className="min-w-[1380px]">
             <TableHeader className="bg-slate-50/90">
@@ -2394,6 +2587,7 @@ export default function AdminVendasItensVendidosPage() {
             </TableBody>
           </Table>
         </div>
+        )}
 
         {filters.totalPages > 1 ? (
           <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-3 text-sm text-slate-600 lg:flex-row lg:items-center lg:justify-between">
@@ -2412,6 +2606,7 @@ export default function AdminVendasItensVendidosPage() {
                       tagId: currentTagId,
                       menuEngineeringTag: currentMenuEngineeringTag,
                       sort: currentSort,
+                      view,
                       page: 1,
                     })}
                     className={`h-8 w-8 rounded-md border border-slate-200 bg-white p-0 text-slate-600 hover:bg-slate-50 ${
@@ -2432,6 +2627,7 @@ export default function AdminVendasItensVendidosPage() {
                       tagId: currentTagId,
                       menuEngineeringTag: currentMenuEngineeringTag,
                       sort: currentSort,
+                      view,
                       page: Math.max(1, filters.page - 1),
                     })}
                     className={`h-8 w-8 rounded-md border border-slate-200 bg-white p-0 text-slate-600 hover:bg-slate-50 ${
@@ -2458,6 +2654,7 @@ export default function AdminVendasItensVendidosPage() {
                           tagId: currentTagId,
                           menuEngineeringTag: currentMenuEngineeringTag,
                           sort: currentSort,
+                      view,
                           page,
                         })}
                         className="h-8 min-w-8 rounded-md border border-slate-200 bg-white px-2 text-slate-600 hover:bg-slate-50"
@@ -2477,6 +2674,7 @@ export default function AdminVendasItensVendidosPage() {
                       tagId: currentTagId,
                       menuEngineeringTag: currentMenuEngineeringTag,
                       sort: currentSort,
+                      view,
                       page: Math.min(filters.totalPages, filters.page + 1),
                     })}
                     className={`h-8 w-8 rounded-md border border-slate-200 bg-white p-0 text-slate-600 hover:bg-slate-50 ${

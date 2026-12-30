@@ -1,3 +1,4 @@
+import { formatWeeklyCostHtml } from "./weekly-cost-html.server";
 import { createHash } from "node:crypto";
 import prisma from "~/lib/prisma/client.server";
 import { wuzapiOperation } from "~/domain/wuzapi/wuzapi.service.server";
@@ -85,9 +86,7 @@ export function formatWeeklyCostMessage(
       report.items.filter((item) => item.status === "no-baseline").length
     } variações sem base anterior.`,
     "Comparei o último custo conhecido com a semana e o mês anteriores. Sem novas compras, mantive o último custo e sua data. Preços de venda aguardam revisão.",
-    ...(report.summary.rises + report.summary.drops > 0
-      ? ["Relatório detalhado em anexo (.txt)."]
-      : []),
+    "Relatório detalhado em anexo (.html). Abra o arquivo no navegador para ler no celular.",
   ].join("\n");
 }
 
@@ -235,7 +234,8 @@ export async function runWeeklyStage(
 export async function deliverWeeklyCostReview(
   report: Report,
   recalculatedSheets: number,
-  failures: WeeklyCostFailure[] = []
+  failures: WeeklyCostFailure[] = [],
+  stageKey?: string
 ): Promise<{ status: "disabled" | "accepted"; attachment: boolean }> {
   const settings = await getWeeklyCostReviewSettings();
   if (!settings.enabled) return { status: "disabled", attachment: false };
@@ -245,7 +245,7 @@ export async function deliverWeeklyCostReview(
   if (!normalized)
     throw new Error("Configure weekly-cost-review WhatsApp settings");
   const phone = normalized.replace(/^\+/, "");
-  const key = `${report.period.start.toISOString()}:${phone}`;
+  const key = `${stageKey ?? report.period.start.toISOString()}:${phone}`;
   await runWeeklyStage(`${key}:text`, async () => {
     const result = await wuzapiOperation("POST", "send-text", {
       phone,
@@ -256,27 +256,25 @@ export async function deliverWeeklyCostReview(
       status: String(result.status || "accepted"),
     };
   });
-  if (report.summary.rises + report.summary.drops > 0) {
-    await runWeeklyStage(`${key}:attachment`, async () => {
-      const document = `data:text/plain;base64,${Buffer.from(
-        formatWeeklyCostAttachment(report),
-        "utf8"
-      ).toString("base64")}`;
-      const result = await wuzapiOperation("POST", "send-document/txt", {
-        phone,
-        document,
-        fileName: `custos-semana-${report.period.start
-          .toISOString()
-          .slice(0, 10)}.txt`,
-      });
-      return {
-        messageId: String(result.messageId || ""),
-        status: String(result.status || "accepted"),
-      };
+  await runWeeklyStage(`${key}:attachment`, async () => {
+    const document = `data:text/html;base64,${Buffer.from(
+      formatWeeklyCostHtml(report, recalculatedSheets, failures),
+      "utf8"
+    ).toString("base64")}`;
+    const result = await wuzapiOperation("POST", "send-document/html", {
+      phone,
+      document,
+      fileName: `custos-semana-${report.period.start
+        .toISOString()
+        .slice(0, 10)}.html`,
     });
-  }
+    return {
+      messageId: String(result.messageId || ""),
+      status: String(result.status || "accepted"),
+    };
+  });
   return {
     status: "accepted",
-    attachment: report.summary.rises + report.summary.drops > 0,
+    attachment: true,
   };
 }

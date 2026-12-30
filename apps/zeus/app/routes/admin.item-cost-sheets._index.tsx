@@ -396,6 +396,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         orderBy: [{ name: "asc" }],
       }),
       prismaClient.itemSellingChannel.findMany({
+        where: { isActive: true },
         select: {
           key: true,
           name: true,

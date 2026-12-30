@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "~/components/ui/alert-dialog";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Button } from "~/components/ui/button";
 import {
   Command,
@@ -254,7 +255,7 @@ function resolveConvertedCostPreview(params: {
 }
 
 function buildEditableMovementLine(row: any) {
-  if (row?.Line) return row.Line;
+  if (row?.Line && !row.metadata?.detachedFromImport) return row.Line;
   if (!row) return null;
 
   const metadata =
@@ -268,6 +269,7 @@ function buildEditableMovementLine(row: any) {
     row.quantityUnit || row.movementUnit || row.newCostUnitAtImport || "";
   const movementUnitCostAmount =
     metadata.movementUnitCostAmount ??
+    metadata.rawCostAmount ??
     (Number(quantityAmount) > 0 && Number(metadata.costTotalAmount) > 0
       ? Number(metadata.costTotalAmount) / Number(quantityAmount)
       : row.newCostAtImport);
@@ -288,7 +290,10 @@ function buildEditableMovementLine(row: any) {
     unitConsumption: movementUnit,
     movementUnit,
     costAmount: movementUnitCostAmount,
-    costTotalAmount: metadata.costTotalAmount,
+    costTotalAmount:
+      metadata.costTotalAmount !== undefined
+        ? metadata.costTotalAmount
+        : metadata.rawCostTotalAmount,
     observation: metadata.notes || metadata.observation || "",
     mappedItemId: row.itemId,
     mappedItemName: row.Item?.name || "",
@@ -1147,6 +1152,10 @@ export function StockMovementEditor({
               >
                 Voltar
               </Link>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <Checkbox name="rememberItem" defaultChecked />
+                Se trocar o item, lembrar nas próximas importações
+              </label>
               <Button
                 type="submit"
                 name="_action"
@@ -1174,9 +1183,9 @@ export function StockMovementEditor({
                         Eliminar movimentação de estoque?
                       </AlertDialogTitle>
                       <AlertDialogDescription>
-                        Esta movimentação está vinculada a um lote de
-                        importação. Ao eliminar, a linha do lote será atualizada
-                        e ficará pronta para importar novamente.
+                        {row.metadata?.detachedFromImport
+                          ? "Esta movimentação será eliminada. A importação não muda."
+                          : "Esta movimentação está vinculada a um lote de importação. Ao eliminar, a linha do lote será atualizada e ficará pronta para importar novamente."}
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

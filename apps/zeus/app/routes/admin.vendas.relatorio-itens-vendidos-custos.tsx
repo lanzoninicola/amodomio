@@ -99,6 +99,8 @@ async function loadReport(request: Request, paginate = true) {
   ).trim();
 
   const channels = await prismaClient.itemSellingChannel.findMany({
+
+    where: { isActive: true },
     select: { id: true, key: true, name: true },
     orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
   });

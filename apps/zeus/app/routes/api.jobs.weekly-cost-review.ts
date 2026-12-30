@@ -23,21 +23,15 @@ export async function action({ request }: ActionFunctionArgs) {
   try {
     const job = await enqueueWeeklyCostJob();
     const links = weeklyCostJobLinks(request.url, job.id, job.reportId);
-    const pending = job.status === "queued" || job.status === "running";
     return json(
       {
         jobId: job.id,
         status: job.status,
-        accepted: pending,
+        accepted: true,
         ...links,
-        message: pending
-          ? "Execução aceita. Acompanhe o processamento em trackingUrl."
-          : "Esta semana já possui uma execução registrada. Consulte trackingUrl.",
+        message: "Execução aceita. Acompanhe o processamento em trackingUrl.",
       },
-      {
-        status: pending ? 202 : 200,
-        headers: { ...headers, Location: links.trackingUrl },
-      }
+      { status: 202, headers: { ...headers, Location: links.trackingUrl } }
     );
   } catch (error) {
     console.error("[weekly-cost-job] Could not enqueue", error);

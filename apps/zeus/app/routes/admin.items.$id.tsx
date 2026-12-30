@@ -31,6 +31,13 @@ import {
   recalculateItemCostHistory,
   relabelItemCostUnitAfterConsumptionUnitChange,
 } from "~/domain/item/item-cost-recalculate.server";
+import {
+  deletePurchaseConversion,
+  inspectPurchaseConversionRemoval,
+  inspectPurchaseUnitUsage,
+  PurchaseConversionRemovalError,
+} from "~/domain/item/item-purchase-conversion-delete.server";
+import { recalculatePurchaseConversionMovements } from "~/domain/item/item-purchase-conversion-recalculate.server";
 import { buildUniqueItemSellingSlug } from "~/domain/item/item-selling-slug.server";
 import { loadItemCostAuditForItem } from "~/domain/item/item-cost-audit.server";
 import { getAvailableItemUnits as getAvailableItemUnitsFromServer } from "~/domain/item/item-units.server";
@@ -959,7 +966,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
       if (!measurementUnit?.active)
         return badRequest("Unidade de compra inválida ou inativa");
 
-      await db.$transaction(async (tx: any) => {
+      const recalculated = await db.$transaction(async (tx: any) => {
         if (measurementUnit.scope === "restricted") {
           await tx.itemUnit.upsert({
             where: { itemId_unitCode: { itemId: id, unitCode: purchaseUm } },
@@ -973,24 +980,41 @@ export async function action({ request, params }: ActionFunctionArgs) {
           create: { id: randomUUID(), itemId: id, purchaseUm, factor },
           update: { factor },
         });
-      });
+        if (formData.get("recalculate") !== "true") return null;
+        return recalculatePurchaseConversionMovements(tx, {
+          itemId: id,
+          purchaseUm,
+          consumptionUm: currentItem.consumptionUm,
+          factor,
+        });
+      }, { timeout: 30000 });
 
-      return ok("Conversão adicionada com sucesso");
+      return ok(recalculated === null
+        ? "Conversão salva com sucesso"
+        : `Conversão salva. ${recalculated} movimento(s) recalculado(s).`);
     }
 
-    if (_action === "item-purchase-conversion-delete") {
+    if (_action === "item-purchase-conversion-delete-preview" || _action === "item-purchase-conversion-delete") {
       const conversionId = String(formData.get("conversionId") || "").trim();
       if (!conversionId) return badRequest("Conversão inválida");
-
-      const existing = await db.itemPurchaseConversion.findUnique({
-        where: { id: conversionId },
-      });
-      if (!existing || existing.itemId !== id)
-        return badRequest("Conversão não encontrada");
-
-      await db.itemPurchaseConversion.delete({ where: { id: conversionId } });
-
-      return ok("Conversão removida com sucesso");
+      try {
+        if (_action === "item-purchase-conversion-delete-preview") {
+          const { usage } = await inspectPurchaseConversionRemoval(db, id, conversionId);
+          return ok({ payload: { ...usage, conversionId } });
+        }
+        const result = await db.$transaction((tx: any) => deletePurchaseConversion(tx, {
+          itemId: id,
+          conversionId,
+          replacementUm: normalizeUnit(formData.get("replacementUm")),
+        }), { timeout: 30000, isolationLevel: "Serializable" });
+        return ok({
+          message: `Conversão removida. ${result.recalculated} movimento(s) substituído(s) e recalculado(s).`,
+          payload: { removedConversionId: conversionId },
+        });
+      } catch (error) {
+        if (error instanceof PurchaseConversionRemovalError) return badRequest(error.message);
+        throw error;
+      }
     }
 
     if (_action === "item-cost-add") {
@@ -1224,7 +1248,23 @@ export async function action({ request, params }: ActionFunctionArgs) {
       });
       if (!existing || existing.itemId !== id)
         return badRequest("Vínculo não encontrado");
-      await db.itemUnit.delete({ where: { id: itemUnitId } });
+      try {
+        await db.$transaction(async (tx: any) => {
+          const { usage } = await inspectPurchaseUnitUsage(tx, id, existing.unitCode);
+          const conversion = await tx.itemPurchaseConversion.findUnique({
+            where: { itemId_purchaseUm: { itemId: id, purchaseUm: existing.unitCode } },
+          });
+          if (usage.requiresReplacement || conversion) {
+            throw new PurchaseConversionRemovalError(
+              "Unidade em uso. Remova a conversão pela aba Compras, escolhendo uma unidade substituta, ou revise os vínculos antes de desvincular."
+            );
+          }
+          await tx.itemUnit.delete({ where: { id: itemUnitId } });
+        }, { isolationLevel: "Serializable" });
+      } catch (error) {
+        if (error instanceof PurchaseConversionRemovalError) return badRequest(error.message);
+        throw error;
+      }
       return ok("Unidade desvinculada");
     }
 

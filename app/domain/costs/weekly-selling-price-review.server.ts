@@ -1,3 +1,4 @@
+import type { WeeklyCostCommercialSheet } from "./weekly-cost-commercial-scope.server";
 import prisma from "~/lib/prisma/client.server";
 import { menuItemSellingPriceUtilityEntity } from "~/domain/cardapio/menu-item-selling-price-utility.entity";
 import {
@@ -9,14 +10,22 @@ import {
 import { buildSellingPriceReviewMetrics } from "~/domain/item/item-selling-price-review";
 
 // Uses the same native calculation as the existing selling-price review, for every size/channel.
-export async function loadWeeklySellingPriceReview(itemIds: string[]) {
-  if (!itemIds.length) return [];
+export async function loadWeeklySellingPriceReview(
+  itemIds: string[],
+  commercialSheets: WeeklyCostCommercialSheet[]
+) {
+  if (!itemIds.length || !commercialSheets.length) return [];
   const [prices, sheets, config, sizes] = await Promise.all([
     prisma.itemSellingPriceVariation.findMany({
       where: {
         itemId: { in: itemIds },
         Item: { active: true, canSell: true },
-        ItemVariation: { deletedAt: null },
+        ItemVariation: { deletedAt: null, Variation: { deletedAt: null } },
+        OR: commercialSheets.map((sheet) => ({
+          itemId: sheet.itemId,
+          itemVariationId: sheet.itemVariationId,
+          itemSellingChannelId: { in: sheet.channelIds },
+        })),
       },
       include: {
         Item: { select: { name: true } },
@@ -25,7 +34,10 @@ export async function loadWeeklySellingPriceReview(itemIds: string[]) {
       },
     }),
     prisma.itemCostSheet.findMany({
-      where: { itemId: { in: itemIds }, isActive: true },
+      where: {
+        id: { in: commercialSheets.map((sheet) => sheet.id) },
+        isActive: true,
+      },
     }),
     menuItemSellingPriceUtilityEntity.getSellingPriceConfig(),
     listSizeMapByKey(),
@@ -59,6 +71,9 @@ export async function loadWeeklySellingPriceReview(itemIds: string[]) {
       return {
         itemId: price.itemId,
         itemName: price.Item.name,
+        itemVariationId: price.itemVariationId,
+        sizeKey: key,
+        channelKey: price.ItemSellingChannel.key,
         variationName: price.ItemVariation.Variation.name,
         channelName: price.ItemSellingChannel.name,
         currentPrice: price.priceAmount,

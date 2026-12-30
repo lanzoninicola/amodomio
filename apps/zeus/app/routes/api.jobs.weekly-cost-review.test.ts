@@ -47,20 +47,6 @@ it("returns 202 and browser/API URLs without waiting for any calculation", async
     statusUrl: "https://admin.example.test/api/jobs/weekly-cost-review/run-123",
   });
 });
-it("returns the existing terminal job without pretending to start another run", async () => {
-  m.enqueue.mockResolvedValue({
-    id: "run-123",
-    status: "completed",
-    reportId: "saved",
-  });
-  const response = await action(args());
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
-    accepted: false,
-    reportUrl:
-      "https://admin.example.test/admin/weekly-cost-review?reportId=saved",
-  });
-});
 it("does not expose connection errors or claim acceptance if persistence fails", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   m.enqueue.mockRejectedValue(new Error("private connection secret"));

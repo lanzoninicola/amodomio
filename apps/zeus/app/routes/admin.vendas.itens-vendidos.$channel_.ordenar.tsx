@@ -546,6 +546,8 @@ export async function loader({ params }: LoaderFunctionArgs) {
     const selectedChannelKey = normalizeChannelKey(params.channel || "");
 
     const channels = (await db.itemSellingChannel.findMany({
+
+      where: { isActive: true },
       select: { id: true, key: true, name: true },
       orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
     })) as ChannelOption[];

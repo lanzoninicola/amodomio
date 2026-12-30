@@ -8,7 +8,8 @@ export type CostImpactGraph = {
 
 export async function buildCostImpactGraphForItem(
   db: any,
-  itemId: string
+  itemId: string,
+  options: { activeSheetsOnly?: boolean } = {}
 ): Promise<CostImpactGraph> {
   const sourceItemId = String(itemId || "").trim();
   if (!sourceItemId) {
@@ -20,6 +21,22 @@ export async function buildCostImpactGraphForItem(
       affectedMenuItemIds: [],
     };
   }
+
+  const activeSheetWhere = options.activeSheetsOnly
+    ? {
+        OR: [
+          { isActive: true, ItemVariation: { deletedAt: null } },
+          {
+            derivedItemCostSheet: {
+              some: {
+                isActive: true,
+                ItemVariation: { deletedAt: null },
+              },
+            },
+          },
+        ],
+      }
+    : {};
 
   const affectedRecipeIds = new Set<string>();
   const affectedItemCostSheetIds = new Set<string>();
@@ -53,11 +70,16 @@ export async function buildCostImpactGraphForItem(
     where: {
       itemId: { in: Array.from(affectedItemIds) },
       baseItemCostSheetId: null,
+      ...activeSheetWhere,
     },
     select: { id: true },
   });
   const directItemComponents = await db.itemCostSheetComponent.findMany({
-    where: { type: "item", refId: sourceItemId },
+    where: {
+      type: "item",
+      refId: sourceItemId,
+      ...(options.activeSheetsOnly ? { ItemCostSheet: activeSheetWhere } : {}),
+    },
     select: {
       itemCostSheetId: true,
       ItemCostSheet: {
@@ -90,7 +112,13 @@ export async function buildCostImpactGraphForItem(
     affectedItemCostSheetIds.add(rootSheetId);
 
     const dependents = await db.itemCostSheetComponent.findMany({
-      where: { type: "recipeSheet", refId: rootSheetId },
+      where: {
+        type: "recipeSheet",
+        refId: rootSheetId,
+        ...(options.activeSheetsOnly
+          ? { ItemCostSheet: activeSheetWhere }
+          : {}),
+      },
       select: { itemCostSheetId: true },
     });
 

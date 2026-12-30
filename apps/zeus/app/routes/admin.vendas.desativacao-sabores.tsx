@@ -401,6 +401,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const [channels, sellingPriceConfig, openBatch, recipients, recentBatches] =
     await Promise.all([
       prismaClient.itemSellingChannel.findMany({
+        where: { isActive: true },
         orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
         select: {
           id: true,

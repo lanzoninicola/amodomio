@@ -27,7 +27,7 @@ export async function wuzapiOperation(
     const pageSize = Number(query.get("pageSize")) || 20;
     return { data: contacts.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total: contacts.length };
   }
-  const kinds: Record<string, string> = { "send-document/txt": "document", "send-text": "text", "send-video": "video", "send-image": "image", "send-button-actions": "buttons" };
+  const kinds: Record<string, string> = { "send-document/txt": "document", "send-document/html": "document", "send-text": "text", "send-video": "video", "send-image": "image", "send-button-actions": "buttons" };
   const isStatus = ["send-text-status", "send-image-status", "send-video-status"].includes(operation);
   const kind = kinds[isStatus ? operation.replace(/-status$/, "") : operation];
   if (method !== "POST" || !kind) {
@@ -52,7 +52,7 @@ export async function wuzapiOperation(
   if (kind === "document") {
     payload.Document = body.document;
     payload.FileName = body.fileName;
-    payload.MimeType = "text/plain";
+    payload.MimeType = operation === "send-document/html" ? "text/html" : "text/plain";
   }
   if (kind === "buttons") {
     payload.Body = body.message;

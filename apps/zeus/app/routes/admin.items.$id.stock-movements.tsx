@@ -1,17 +1,22 @@
-import type { LoaderFunctionArgs } from "@remix-run/node";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { Link, useLoaderData, useOutletContext } from "@remix-run/react";
-import { Pencil, Plus } from "lucide-react";
-import { Badge } from "~/components/ui/badge";
+import { Plus } from "lucide-react";
+import { ChangeMovementItemDialog } from "~/components/admin/change-movement-item-dialog";
+import {
+  StockMovementTableHeader,
+  StockMovementTableRow,
+} from "~/components/admin/stock-movement-table-row";
 import { Button } from "~/components/ui/button";
 import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
-  TableHeader,
   TableRow,
 } from "~/components/ui/table";
 import { buildAdminItemsMeta } from "~/domain/item/admin-items-meta";
+import { authenticator } from "~/domain/auth/google.server";
+import { itemPrismaEntity } from "~/domain/item/item.prisma.entity.server";
+import { changeStockMovementItem } from "~/domain/stock-movement/stock-movement-change-item.server";
 import { listStockMovementImportMovements } from "~/domain/stock-movement/stock-movement-import.server";
 import { badRequest, ok, serverError } from "~/utils/http-response.server";
 import type { AdminItemOutletContext } from "./admin.items.$id";
@@ -20,25 +25,6 @@ export const meta = buildAdminItemsMeta("Movimentações de estoque");
 
 const WINDOW_DAYS = 30;
 const PAGE_SIZE = 100;
-
-function formatDate(value: unknown) {
-  if (!value) return "-";
-  const d = new Date(String(value));
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleString("pt-BR");
-}
-
-function formatMoney(value: unknown) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "-";
-  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function movementLifecycleBadgeClass(deletedAt: unknown) {
-  return deletedAt
-    ? "border-amber-200 bg-amber-50 text-amber-700"
-    : "border-emerald-200 bg-emerald-50 text-emerald-700";
-}
 
 function buildWindowStart() {
   const from = new Date();
@@ -60,13 +46,40 @@ export async function loader({ params }: LoaderFunctionArgs) {
       pageSize: PAGE_SIZE,
     });
 
+    const items = await (itemPrismaEntity.client as any).item.findMany({
+      where: { active: true, id: { not: itemId } },
+      select: { id: true, name: true },
+      orderBy: [{ name: "asc" }],
+    });
+
     return ok({
       ...result,
+      items,
       windowDays: WINDOW_DAYS,
       from: from.toISOString(),
     });
   } catch (error) {
     return serverError(error);
+  }
+}
+
+export async function action({ request }: ActionFunctionArgs) {
+  try {
+    const formData = await request.formData();
+    const movementId = String(formData.get("movementId") || "");
+    const itemId = String(formData.get("itemId") || "");
+    if (!movementId || !itemId) return badRequest("Selecione o novo item");
+
+    const user = await authenticator.isAuthenticated(request);
+    const result = await changeStockMovementItem({
+      movementId,
+      itemId,
+      rememberItem: formData.get("rememberItem") === "on",
+      actor: (user as any)?.email || (user as any)?.name || "admin",
+    });
+    return ok({ movementId, warning: result.warning });
+  } catch (error) {
+    return badRequest((error as Error).message);
   }
 }
 
@@ -163,23 +176,8 @@ export default function AdminItemStockMovementsTab() {
 
       <section className="rounded-xl border border-slate-200 bg-white">
         <div className="overflow-auto rounded-xl">
-          <Table className="min-w-[1260px]">
-            <TableHeader className="bg-slate-50/80">
-              <TableRow className="hover:bg-slate-50/80">
-                <TableHead className="px-3 py-2 text-xs">
-                  Movimentação
-                </TableHead>
-                <TableHead className="px-3 py-2 text-xs">
-                  Fornecedor / Doc.
-                </TableHead>
-                <TableHead className="px-3 py-2 text-xs">Origem</TableHead>
-                <TableHead className="px-3 py-2 text-xs">Quantidade</TableHead>
-                <TableHead className="px-3 py-2 text-xs">Custo</TableHead>
-                <TableHead className="px-3 py-2 text-xs">Lote</TableHead>
-                <TableHead className="px-3 py-2 text-xs">Situação</TableHead>
-                <TableHead className="px-3 py-2 text-xs">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
+          <Table className="min-w-[1320px]">
+            <StockMovementTableHeader />
             <TableBody>
               {rows.length === 0 ? (
                 <TableRow>
@@ -193,97 +191,18 @@ export default function AdminItemStockMovementsTab() {
                 </TableRow>
               ) : (
                 rows.map((row) => (
-                  <TableRow key={row.id} className="border-slate-100 align-top">
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      <div className="font-medium text-slate-900">
-                        {formatDate(row.movementAt)}
-                      </div>
-                      <div className="text-slate-500">
-                        aplicado em {formatDate(row.appliedAt)}
-                      </div>
-                      <div className="text-slate-400">
-                        linha {row.Line?.rowNumber ?? "-"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      <div className="font-medium text-slate-900">
-                        {row.supplierName || "Sem fornecedor"}
-                      </div>
-                      <div className="text-slate-500">
-                        Doc. {row.invoiceNumber || "-"}
-                      </div>
-                      <div className="text-slate-400">
-                        {row.supplierCnpj || "sem CNPJ"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      <div className="font-medium text-slate-900">
-                        {row.Line?.ingredientName || item.name}
-                      </div>
-                      <div className="text-slate-500">
-                        {row.Item?.classification || "-"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      <div>
-                        entrada: {row.Line?.qtyEntry ?? "-"}{" "}
-                        {row.Line?.unitEntry || ""}
-                      </div>
-                      <div className="text-slate-500">
-                        consumo: {row.Line?.qtyConsumption ?? "-"}{" "}
-                        {row.Line?.unitConsumption || ""}
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      <div className="font-medium text-slate-900">
-                        {formatMoney(row.newCostAtImport)} /{" "}
-                        {row.newCostUnitAtImport || row.movementUnit || "-"}
-                      </div>
-                      <div className="text-slate-500">
-                        total doc.: {formatMoney(row.Line?.costTotalAmount)}
-                      </div>
-                      <div className="text-slate-400">
-                        antes: {formatMoney(row.lastCostAtImport)} /{" "}
-                        {row.lastCostUnitAtImport || "-"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      <Link
-                        to={`/admin/import-stock-movements/${row.batchId}`}
-                        className="font-medium text-slate-900 hover:underline"
-                      >
-                        {row.Batch?.name || row.batchId}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs">
-                      <Badge
-                        variant="outline"
-                        className={movementLifecycleBadgeClass(row.deletedAt)}
-                      >
-                        {row.deletedAt ? "eliminada" : "ativa"}
-                      </Badge>
-                      {row.deletedAt ? (
-                        <div className="mt-1 text-slate-500">
-                          eliminada em {formatDate(row.deletedAt)}
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="px-3 py-3 text-xs text-slate-700">
-                      {row.id && !row.deletedAt ? (
-                        <Link
-                          to={`/admin/stock-movements/${
-                            row.id
-                          }?returnTo=${encodeURIComponent(currentPath)}`}
-                          className="inline-flex h-8 items-center gap-2 rounded-md border border-slate-200 px-3 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
-                        >
-                          <Pencil size={14} />
-                          Editar
-                        </Link>
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
-                    </TableCell>
-                  </TableRow>
+                  <StockMovementTableRow
+                    key={row.id}
+                    row={row}
+                    returnTo={currentPath}
+                    extraActions={
+                      <ChangeMovementItemDialog
+                        movementId={row.id}
+                        deleted={Boolean(row.deletedAt)}
+                        items={payload.items || []}
+                      />
+                    }
+                  />
                 ))
               )}
             </TableBody>

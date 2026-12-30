@@ -4,6 +4,8 @@ const m = vi.hoisted(() => ({
   find: vi.fn(),
   list: vi.fn(),
   claim: vi.fn(),
+  transaction: vi.fn(),
+  lock: vi.fn(),
   update: vi.fn(),
   recalc: vi.fn(),
   report: vi.fn(),
@@ -14,6 +16,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock("~/lib/prisma/client.server", () => ({
   default: {
+    $transaction: m.transaction,
     wppEvent: {
       create: m.create,
       findFirst: m.find,
@@ -64,6 +67,11 @@ const lastState = () =>
 beforeEach(() => {
   vi.resetAllMocks();
   m.create.mockResolvedValue({});
+  m.find.mockResolvedValue(null);
+  m.transaction.mockImplementation(async (work) => work({
+    $executeRaw: m.lock,
+    wppEvent: { findFirst: m.find, create: m.create },
+  }));
   m.claim.mockResolvedValue({ count: 1 });
   m.update.mockResolvedValue({});
   m.record.mockResolvedValue(undefined);
@@ -80,11 +88,36 @@ it("persists a queued job without performing business work", async () => {
   expect(m.recalc).not.toHaveBeenCalled();
   expect(m.deliver).not.toHaveBeenCalled();
 });
-it("deduplicates simultaneous or repeated requests for the same week", async () => {
+it("returns the active run instead of starting another", async () => {
   const job = await enqueueWeeklyCostJob(now);
-  m.create.mockRejectedValue({ code: "P2002" });
-  m.find.mockResolvedValue({ payload: job });
-  expect(await enqueueWeeklyCostJob(now)).toEqual(job);
+  m.create.mockClear();
+  m.find.mockResolvedValue({ payload: { ...job, status: "running" } });
+  expect((await enqueueWeeklyCostJob(now)).id).toBe(job.id);
+  expect(m.create).not.toHaveBeenCalled();
+});
+it("takes the enqueue lock before checking and inserting an active job", async () => {
+  const order: string[] = [];
+  m.lock.mockImplementation(async () => { order.push("lock"); });
+  m.find.mockImplementation(async () => { order.push("find"); return null; });
+  m.create.mockImplementation(async () => { order.push("create"); return {}; });
+  await enqueueWeeklyCostJob(now);
+  expect(order).toEqual(["lock", "find", "create"]);
+  expect(m.find).toHaveBeenCalledWith(expect.objectContaining({
+    where: { type: "weekly-cost-run", OR: [
+      { payload: { path: ["status"], equals: "queued" } },
+      { payload: { path: ["status"], equals: "running" } },
+    ] },
+  }));
+});
+it("starts an independent run after the previous one finished", async () => {
+  const first = await enqueueWeeklyCostJob(now);
+
+  const second = await enqueueWeeklyCostJob(now);
+  expect(second.id).not.toBe(first.id);
+  await executeWeeklyCostJob(second);
+  expect(m.recalc).toHaveBeenCalledWith(now, expect.any(Function), second.id);
+  expect(m.save).toHaveBeenCalledWith(expect.anything(), expect.anything(), second.id);
+  expect(m.deliver).toHaveBeenCalledWith(expect.anything(), 5, [], second.id);
 });
 it("claims once, publishes progress, saves before delivery, and marks completion", async () => {
   const job = await enqueueWeeklyCostJob(now);
@@ -190,4 +223,24 @@ it("returns absolute browser and machine URLs without any credentials", () => {
   );
   expect(links.statusUrl).toContain("/api/jobs/weekly-cost-review/run%3A123");
   expect(links.reportUrl).toContain("?reportId=saved");
+});
+
+it("keeps week-based stage keys when resuming a job queued under the old ID", async () => {
+  const job = await enqueueWeeklyCostJob(now);
+  await executeWeeklyCostJob({ ...job, id: `weekly-cost-run:${job.periodStart}` });
+  expect(m.recalc).toHaveBeenCalledWith(now, expect.any(Function), undefined);
+  expect(m.deliver).toHaveBeenCalledWith(expect.anything(), 5, [], undefined);
+});
+
+it("reuses a queued job even across a weekly boundary", async () => {
+  const active = await enqueueWeeklyCostJob(now);
+  m.find.mockResolvedValue({ payload: active });
+  m.create.mockClear();
+  expect(await enqueueWeeklyCostJob(new Date("2027-01-04T12:00:00Z"))).toEqual(active);
+  expect(m.create).not.toHaveBeenCalled();
+});
+it("does not claim acceptance if the enqueue transaction fails", async () => {
+  m.lock.mockRejectedValue(new Error("database unavailable"));
+  await expect(enqueueWeeklyCostJob(now)).rejects.toThrow("database unavailable");
+  expect(m.create).not.toHaveBeenCalled();
 });

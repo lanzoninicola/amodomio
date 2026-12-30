@@ -1,4 +1,3 @@
-import { defer, type LoaderFunctionArgs } from "@remix-run/node";
 import {
   Await,
   Form,
@@ -7,6 +6,7 @@ import {
   useFetcher,
   useLoaderData,
   useRevalidator,
+  useRouteError,
 } from "@remix-run/react";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import {
@@ -49,18 +49,15 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import {
-  scanItemCostSheetsForBulkRecalculation,
   type ItemCostSheetBulkRecalculateResult,
   type ItemCostSheetBulkCostChange,
   type ItemCostSheetBulkCostTrend,
   type ItemCostSheetBulkScanResult,
 } from "~/domain/costs/item-cost-sheet-bulk-recalculate.server";
-import prismaClient from "~/lib/prisma/client.server";
 import {
   buildFilterOptions,
   buildFiltersQuery,
   getInitialFilterValue,
-  parseRouteFilters,
   type FilterOption,
   type RouteFilters,
   type RootSheetOption,
@@ -94,12 +91,12 @@ const currencyFormatter = new Intl.NumberFormat("pt-BR", {
 function CostTrendKpi({ trend }: { trend: ItemCostSheetBulkCostTrend }) {
   const config = {
     increase: {
-      label: "Aumentar",
+      label: "Alta recente",
       icon: ArrowUpRight,
       className: "border-red-200 bg-red-50 text-red-700",
     },
     decrease: {
-      label: "Diminuir",
+      label: "Queda recente",
       icon: ArrowDownRight,
       className: "border-emerald-200 bg-emerald-50 text-emerald-700",
     },
@@ -109,7 +106,7 @@ function CostTrendKpi({ trend }: { trend: ItemCostSheetBulkCostTrend }) {
       className: "border-amber-200 bg-amber-50 text-amber-700",
     },
     unchanged: {
-      label: "Sem alteração",
+      label: "Sem reajuste recente",
       icon: ArrowRightLeft,
       className: "border-slate-200 bg-slate-50 text-slate-500",
     },
@@ -163,7 +160,7 @@ function CostChangeDetails({
             expanded ? "rotate-180" : ""
           }`}
         />
-        {expanded ? "Ocultar insumos" : `Ver insumos (${count})`}
+        {expanded ? "Ocultar insumos" : `Ver reajustes recentes (${count})`}
       </button>
 
       {expanded ? (
@@ -177,7 +174,9 @@ function CostChangeDetails({
             <table className="w-full text-xs">
               <thead className="bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="px-3 py-2 text-left font-medium">Insumo</th>
+                  <th className="px-3 py-2 text-left font-medium">
+                    Insumo (histórico, não pendência)
+                  </th>
                   <th className="px-3 py-2 text-right font-medium">Antes</th>
                   <th className="px-3 py-2 text-right font-medium">Depois</th>
                 </tr>
@@ -210,98 +209,23 @@ function CostChangeDetails({
   );
 }
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  const db = prismaClient as any;
+// Load expensive verification outside the initial SSR stream's five-second deadline.
+export async function clientLoader({ request }: { request: Request }) {
   const url = new URL(request.url);
-  const filters = parseRouteFilters(url.searchParams);
-  const page = Math.max(
-    1,
-    Math.floor(Number(url.searchParams.get("page")) || 1)
-  );
+  url.pathname = "/admin/recalculate-item-cost-sheets/data";
+  const response = await fetch(url, { signal: request.signal });
+  if (!response.ok) throw new Error("Não foi possível carregar as fichas técnicas. Tente novamente.");
+  return await response.json() as { payload: LoaderData };
+}
 
-  const channels = await db.itemSellingChannel.findMany({
-    select: { id: true, key: true, name: true },
-    orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
-  });
-  const selectedChannel =
-    channels.find(
-      (channel: any) => String(channel.id) === String(filters.channelId || "")
-    ) ||
-    channels.find(
-      (channel: any) =>
-        String(channel.key || "")
-          .trim()
-          .toLowerCase() === "cardapio"
-    ) ||
-    channels[0] ||
-    null;
-  filters.channelId = selectedChannel
-    ? String(selectedChannel.id || "")
-    : undefined;
+clientLoader.hydrate = true as const;
 
-  const visibleItemWhere = filters.channelId
-    ? {
-        ItemSellingChannelItem: {
-          some: {
-            itemSellingChannelId: filters.channelId,
-            visible: true,
-          },
-        },
-      }
-    : undefined;
-
-  const rootSheetOptionsPromise = db.itemCostSheet.findMany({
-    where: {
-      baseItemCostSheetId: null,
-      ...(visibleItemWhere ? { Item: { is: visibleItemWhere } } : {}),
-    },
-    select: {
-      id: true,
-      itemId: true,
-      name: true,
-      Item: { select: { name: true } },
-    },
-    orderBy: [{ updatedAt: "desc" }],
-    take: 300,
-  });
-
-  const scanPromise = scanItemCostSheetsForBulkRecalculation({
-    rootSheetId:
-      filters.filterKind === "sheet" ? filters.rootSheetId : undefined,
-    itemId: filters.filterKind === "item" ? filters.itemId : undefined,
-    search:
-      filters.filterKind === "sheet" || filters.filterKind === "item"
-        ? undefined
-        : filters.search,
-    onlyActive: filters.onlyActive,
-    onlyWithComponents: filters.onlyWithComponents,
-    channelId: filters.channelId,
-    page,
-  });
-
-  const payload = Promise.all([scanPromise, rootSheetOptionsPromise]).then(
-    ([scan, rawSheets]): LoaderData => ({
-      scan,
-      filters,
-      channels: channels.map((channel: any) => ({
-        id: String(channel.id || ""),
-        key: String(channel.key || ""),
-        name: String(channel.name || channel.key || "Canal"),
-      })),
-      rootSheetOptions: rawSheets.map((sheet: any) => ({
-        id: String(sheet.id || ""),
-        name: String(sheet.name || "").trim(),
-        itemName: String(sheet.Item?.name || ""),
-        itemId: String(sheet.itemId || ""),
-      })),
-    })
-  );
-
-  return defer({ payload });
+export function HydrateFallback() {
+  return <RecalculationPageSkeleton />;
 }
 
 export default function AdminRecalculateItemCostSheetsIndex() {
-  const loaderData = useLoaderData<typeof loader>();
+  const loaderData = useLoaderData<typeof clientLoader>();
 
   return (
     <Suspense fallback={<RecalculationPageSkeleton />}>
@@ -337,8 +261,13 @@ function getErrorReason(error: unknown) {
   return "O servidor não informou detalhes sobre a falha.";
 }
 
-function RecalculationPageError() {
-  const error = useAsyncError();
+export function ErrorBoundary() {
+  return <RecalculationPageError error={useRouteError()} />;
+}
+
+function RecalculationPageError({ error: routeError }: { error?: unknown } = {}) {
+  const asyncError = useAsyncError();
+  const error = routeError ?? asyncError;
   const revalidator = useRevalidator();
   const reloading = revalidator.state !== "idle";
 
@@ -419,7 +348,7 @@ function RecalculationPageContent({ data }: { data: LoaderData }) {
     setSelected(
       new Set(
         scan.sheets
-          .filter((s) => s.componentCount > 0)
+          .filter((s) => s.freshness.status === "pending")
           .map((s) => s.rootSheetId)
       )
     );
@@ -544,6 +473,13 @@ function RecalculationPageContent({ data }: { data: LoaderData }) {
           </DialogContent>
         </Dialog>
       ) : null}
+
+      <p className="text-sm text-slate-600">
+        A situação do custo mostra se os valores gravados conferem com as fontes
+        atuais. Reajustes recentes são histórico e podem permanecer visíveis
+        após o recálculo. Somente as fichas com recálculo pendente são
+        selecionadas automaticamente.
+      </p>
 
       {/* Stats */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
@@ -766,7 +702,7 @@ function RecalculationPageContent({ data }: { data: LoaderData }) {
                 Item
               </TableHead>
               <TableHead className="h-10 px-4 text-xs font-medium text-slate-500">
-                Motivo
+                Situação do custo
               </TableHead>
               <TableHead className="h-10 px-4 text-right text-xs font-medium text-slate-500">
                 Componentes
@@ -778,7 +714,7 @@ function RecalculationPageContent({ data }: { data: LoaderData }) {
                 Custo atual
               </TableHead>
               <TableHead className="h-10 px-4 text-xs font-medium text-slate-500">
-                Tendência
+                Histórico de insumos
               </TableHead>
               <TableHead className="h-10 px-4 text-xs font-medium text-slate-500">
                 Status
@@ -839,27 +775,36 @@ function RecalculationPageContent({ data }: { data: LoaderData }) {
                     </TableCell>
                     <TableCell className="max-w-[320px] px-4 py-3 align-top">
                       <div className="flex flex-col gap-1.5">
-                        <div className="flex flex-wrap gap-1">
-                          {sheet.reasons.map((reason) => (
-                            <Badge
-                              key={`${sheet.rootSheetId}-${reason.code}`}
-                              variant="outline"
-                              className={
-                                reason.code === "costChange"
-                                  ? "border-amber-200 bg-amber-50 text-amber-800"
-                                  : reason.code === "eligible"
-                                  ? "border-blue-200 bg-blue-50 text-blue-700"
-                                  : "border-slate-200 bg-slate-50 text-slate-700"
-                              }
-                            >
-                              {reason.label}
-                            </Badge>
-                          ))}
-                        </div>
+                        <Badge
+                          variant="outline"
+                          className={
+                            sheet.freshness.status === "current"
+                              ? "w-fit border-emerald-200 bg-emerald-50 text-emerald-800"
+                              : sheet.freshness.status === "pending"
+                              ? "w-fit border-amber-200 bg-amber-50 text-amber-800"
+                              : "w-fit border-slate-200 bg-slate-50 text-slate-700"
+                          }
+                        >
+                          {
+                            {
+                              current: "Atualizada",
+                              pending: "Recálculo pendente",
+                              unverified: "Não foi possível verificar",
+                              empty: "Sem composição",
+                            }[sheet.freshness.status]
+                          }
+                        </Badge>
                         <span className="text-xs leading-5 text-slate-500">
-                          {sheet.reasons
-                            .map((reason) => reason.detail)
-                            .join(" · ")}
+                          {sheet.freshness.detail}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          Conferido em{" "}
+                          {new Intl.DateTimeFormat("pt-BR", {
+                            timeZone: "America/Sao_Paulo",
+                            dateStyle: "short",
+                            timeStyle: "short",
+                          }).format(new Date(sheet.freshness.checkedAt))}{" "}
+                          (Brasília)
                         </span>
                         <CostChangeDetails
                           rootSheetId={sheet.rootSheetId}

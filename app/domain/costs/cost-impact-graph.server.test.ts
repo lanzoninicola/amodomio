@@ -15,7 +15,8 @@ describe("buildCostImpactGraphForItem", () => {
         findUnique: vi.fn().mockResolvedValue(null),
       },
       itemCostSheetComponent: {
-        findMany: vi.fn()
+        findMany: vi
+          .fn()
           .mockResolvedValueOnce([
             {
               itemCostSheetId: "sheet-pizza-root",
@@ -29,9 +30,7 @@ describe("buildCostImpactGraphForItem", () => {
           .mockResolvedValueOnce([]),
       },
       menuItem: {
-        findMany: vi.fn().mockResolvedValue([
-          { id: "menu-pizza" },
-        ]),
+        findMany: vi.fn().mockResolvedValue([{ id: "menu-pizza" }]),
       },
     };
 
@@ -54,4 +53,39 @@ describe("buildCostImpactGraphForItem", () => {
       },
     });
   });
+});
+
+it("restricts dependency paths to active sheets while allowing bases with active variations", async () => {
+  const db = {
+    recipeIngredient: { findMany: vi.fn().mockResolvedValue([]) },
+    recipe: { findMany: vi.fn().mockResolvedValue([]) },
+    itemCostSheet: {
+      findMany: vi.fn().mockResolvedValue([{ id: "root" }]),
+      findUnique: vi.fn(),
+    },
+    itemCostSheetComponent: { findMany: vi.fn().mockResolvedValue([]) },
+    menuItem: { findMany: vi.fn().mockResolvedValue([]) },
+  };
+  const result = await buildCostImpactGraphForItem(db, "ingredient", {
+    activeSheetsOnly: true,
+  });
+  expect(result.affectedItemCostSheetIds).toEqual(["root"]);
+  const active = {
+    OR: [
+      { isActive: true, ItemVariation: { deletedAt: null } },
+      {
+        derivedItemCostSheet: {
+          some: { isActive: true, ItemVariation: { deletedAt: null } },
+        },
+      },
+    ],
+  };
+  expect(db.itemCostSheet.findMany.mock.calls[0][0].where).toMatchObject(
+    active
+  );
+  expect(
+    db.itemCostSheetComponent.findMany.mock.calls.map(
+      ([query]) => query.where.ItemCostSheet
+    )
+  ).toEqual([active, active]);
 });

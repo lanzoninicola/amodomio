@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import prisma from "~/lib/prisma/client.server";
 import {
   loadWeeklyCostReview,
@@ -62,37 +63,50 @@ const decode = (payload: unknown) => {
   return run;
 };
 
+// Each request after a finished run starts a new one, so corrected purchases are
+// picked up. A queued or running job is returned instead of starting another.
 export async function enqueueWeeklyCostJob(now = new Date()) {
-  const periodStart = weeklyCostPeriod(now).start.toISOString();
-  const id = `weekly-cost-run:${periodStart}`;
-  const run: WeeklyCostRun = {
-    version: 1,
-    id,
-    status: "queued",
-    stage: "queued",
-    periodStart,
-    requestedAt: now.toISOString(),
-    startedAt: null,
-    finishedAt: null,
-    heartbeatAt: null,
-    attempts: 0,
-    progress: null,
-    reportId: null,
-    delivery: { status: "pending" },
-    failures: [],
-    error: null,
-  };
-  try {
-    await prisma.wppEvent.create({
+  return prisma.$transaction(async (tx) => {
+    // Serialize enqueue requests across processes without locking the worker.
+    // The transaction releases this lock after the active-job check and insert.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(729001, 1)`;
+    const active = await tx.wppEvent.findFirst({
+      where: {
+        type: TYPE,
+        OR: [
+          { payload: { path: ["status"], equals: "queued" } },
+          { payload: { path: ["status"], equals: "running" } },
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+      select: { payload: true },
+    });
+    if (active) return decode(active.payload);
+
+    const periodStart = weeklyCostPeriod(now).start.toISOString();
+    const id = `weekly-cost-run:${periodStart}:run:${randomUUID()}`;
+    const run: WeeklyCostRun = {
+      version: 1,
+      id,
+      status: "queued",
+      stage: "queued",
+      periodStart,
+      requestedAt: now.toISOString(),
+      startedAt: null,
+      finishedAt: null,
+      heartbeatAt: null,
+      attempts: 0,
+      progress: null,
+      reportId: null,
+      delivery: { status: "pending" },
+      failures: [],
+      error: null,
+    };
+    await tx.wppEvent.create({
       data: { id, type: TYPE, direction: "outbound", payload: json(run) },
     });
     return run;
-  } catch (error) {
-    if ((error as { code?: string }).code !== "P2002") throw error;
-    const existing = await getWeeklyCostJob(id);
-    if (!existing) throw error;
-    return existing;
-  }
+  });
 }
 
 export async function getWeeklyCostJob(id: string) {
@@ -174,6 +188,10 @@ export async function executeWeeklyCostJob(candidate: WeeklyCostRun) {
   heartbeat.unref();
   try {
     const now = new Date(candidate.requestedAt);
+    // Each run owns its stages. Runs queued under the old one-per-week ID keep
+    // their week-based claims, so resuming one does not resend messages.
+    const stageKey =
+      state.id === `weekly-cost-run:${state.periodStart}` ? undefined : state.id;
     // A deterministic snapshot survives a crash between saving it and recording its ID.
     let snapshot = await loadWeeklyCostReportById(
       state.reportId ?? `weekly-cost-report:${state.id}`
@@ -184,7 +202,8 @@ export async function executeWeeklyCostJob(candidate: WeeklyCostRun) {
         now,
         async (progress) => {
           await patch({ stage: progress.phase, progress });
-        }
+        },
+        stageKey
       );
       await patch({
         stage: "report",
@@ -215,7 +234,8 @@ export async function executeWeeklyCostJob(candidate: WeeklyCostRun) {
     const delivery = await deliverWeeklyCostReview(
       report,
       snapshot.recalculation.updatedSheets,
-      snapshot.recalculation.failures
+      snapshot.recalculation.failures,
+      stageKey
     );
     await patch({ stage: "save-delivery", delivery });
     await recordWeeklyCostReportDelivery(snapshot.id, delivery);

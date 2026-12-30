@@ -128,3 +128,13 @@ describe("WhatsApp provider dispatch", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ Phone: '554699052049', ...output });
   });
 });
+
+it("sends HTML documents with an HTML MIME type while preserving text documents", async () => {
+  fetchMock.mockResolvedValueOnce(connected()).mockResolvedValueOnce(reply({ success: true, data: { Id: "html-message", Details: "Sent" } }));
+  await whatsappRequest("POST", "/instances/test/token/test/send-document/html", {
+    phone: "554699052049", document: "data:text/html;base64,PGgxPkN1c3RvczwvaDE+", fileName: "custos.html",
+  });
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    Phone: "554699052049", Document: "data:text/html;base64,PGgxPkN1c3RvczwvaDE+", FileName: "custos.html", MimeType: "text/html",
+  });
+});

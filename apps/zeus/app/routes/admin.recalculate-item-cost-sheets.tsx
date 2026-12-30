@@ -18,7 +18,7 @@ function HowItWorks() {
         </li>
         <li>
           <strong>Selecionar</strong> as fichas desejadas na tabela. Por padrão,
-          as fichas com composição já vêm marcadas.
+          somente as fichas com recálculo pendente já vêm marcadas.
         </li>
         <li>
           <strong>Recalcular</strong> uma ficha individualmente pelo botão na
@@ -26,13 +26,13 @@ function HowItWorks() {
         </li>
       </ol>
       <p className="text-xs text-slate-500">
-        A lista mostra fichas elegíveis para recálculo. Quando houver histórico
-        recente de custo de insumo ligado ao grafo da ficha, a coluna Motivo
-        mostra o insumo reajustado. A operação recompõe componentes do tipo{" "}
-        <code className="rounded bg-slate-100 px-1 font-mono">recipe</code> e{" "}
-        <code className="rounded bg-slate-100 px-1 font-mono">recipeSheet</code>
-        , atualiza os totais por variação e republica snapshots ativos quando
-        houver mudança.
+        A situação do custo compara os componentes e os totais de todas as
+        variações com as fontes usadas pelo recálculo. “Atualizada” significa
+        que os valores conferem; “Recálculo pendente” indica diferenças ou uma
+        ficha vinculada pendente. Se houver falha na consulta, a página informa
+        que não foi possível verificar. Os reajustes recentes são apenas
+        histórico e podem continuar visíveis depois de um recálculo. O horário
+        de conferência usa Brasília e não representa a última execução do job.
       </p>
     </div>
   );
@@ -54,7 +54,9 @@ export default function AdminItemCostSheetsRecalculatePage() {
               voltar
             </Link>
             <span className="text-slate-300">/</span>
-            <span className="font-medium text-slate-900">recalcular fichas técnicas</span>
+            <span className="font-medium text-slate-900">
+              recalcular fichas técnicas
+            </span>
           </div>
 
           <Dialog>
@@ -68,7 +70,9 @@ export default function AdminItemCostSheetsRecalculatePage() {
             </DialogTrigger>
             <DialogContent className="max-w-2xl">
               <DialogHeader>
-                <DialogTitle>Como funciona o recálculo das fichas técnicas</DialogTitle>
+                <DialogTitle>
+                  Como funciona o recálculo das fichas técnicas
+                </DialogTitle>
                 <DialogDescription>
                   Explicação do processo de recálculo em lote.
                 </DialogDescription>

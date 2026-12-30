@@ -1,3 +1,4 @@
+import { WeeklyCostAffectedProducts } from "~/components/admin/weekly-cost-affected-products";
 import {
   defer,
   redirect,
@@ -19,6 +20,19 @@ import {
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
+  DEFAULT_WEEKLY_COST_FILTERS,
+  weeklyCostPriceOptions,
+  weeklyCostAffectedPrices,
+  filterWeeklyCostPrices,
+} from "~/domain/costs/weekly-cost-presentation";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -29,6 +43,7 @@ import type { loadWeeklyCostReview } from "~/domain/costs/weekly-cost-review.ser
 import {
   loadLatestWeeklyCostReport,
   loadWeeklyCostReportById,
+  loadWeeklyCostReportHistory,
 } from "~/domain/costs/weekly-cost-report-snapshot.server";
 
 import { authenticator } from "~/domain/auth/google.server";
@@ -42,6 +57,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
             new URL(request.url).searchParams.get("reportId")!
           )
         : loadLatestWeeklyCostReport(),
+      history: loadWeeklyCostReportHistory(),
     },
     { headers: { "Cache-Control": "no-store" } }
   );
@@ -80,12 +96,16 @@ const filters = [
   ...Object.entries(labels).map(([value, label]) => ({ value, label })),
 ];
 
-function ReviewReport({ report }: { report: Report }) {
+export function ReviewReport({ report }: { report: Report }) {
   const [selectedItem, setSelectedItem] = useState<
     Report["items"][number] | null
   >(null);
+  const [priceChannel, setPriceChannel] = useState(
+    DEFAULT_WEEKLY_COST_FILTERS.channel
+  );
+  const [priceSize, setPriceSize] = useState(DEFAULT_WEEKLY_COST_FILTERS.size);
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState(DEFAULT_WEEKLY_COST_FILTERS.status);
   const normalize = (value: string) =>
     value
       .normalize("NFD")
@@ -96,7 +116,7 @@ function ReviewReport({ report }: { report: Report }) {
       (status === "all" || item.status === status) &&
       normalize(item.name).includes(normalize(query.trim()))
   );
-  const priceReviews = report.priceReviews.filter((row) => row.status !== "ok");
+  const priceOptions = weeklyCostPriceOptions(report.priceReviews);
   const metrics = [
     {
       label: "Insumos em alta",
@@ -169,9 +189,9 @@ function ReviewReport({ report }: { report: Report }) {
       <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-sm text-blue-900">
         <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <p>
-          Confira as fichas vinculadas antes de revisar margem e preço por
-          tamanho e canal. Esta análise indica impacto potencial e não recalcula
-          custos nem altera preços.
+          Veja os itens vendidos afetados por cada insumo e compare venda atual,
+          preço sugerido e margem por tamanho e canal. Esta análise indica
+          impacto potencial e não altera preços.
         </p>
       </div>
       {report.excludedSamples > 0 && (
@@ -179,75 +199,6 @@ function ReviewReport({ report }: { report: Report }) {
           <strong>{report.excludedSamples} registros desconsiderados</strong>{" "}
           por custo inválido, unidade sem conversão ou exclusão das métricas.
         </p>
-      )}
-      {priceReviews.length > 0 && (
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5">
-            <div>
-              <h2 className="font-semibold text-slate-900">
-                Preços de venda para revisar{" "}
-                <span className="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
-                  {priceReviews.length}
-                </span>
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Sugestões por variação e canal, com as fichas e configurações
-                atuais.
-              </p>
-            </div>
-            <Button asChild variant="outline" size="sm">
-              <Link to="/admin/vendas/sell-price-management/revisao-precos">
-                Revisar preços{" "}
-                <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
-              </Link>
-            </Button>
-          </div>
-          <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-            {priceReviews.map((row, index) => (
-              <div
-                key={`${row.itemId}:${row.variationName}:${row.channelName}:${index}`}
-                className="grid gap-3 p-5 lg:grid-cols-2 lg:items-center"
-              >
-                <div className="min-w-0">
-                  <p className="break-words font-medium text-slate-900">
-                    {row.itemName}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {row.variationName} · {row.channelName}
-                  </p>
-                </div>
-                <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                  <div>
-                    <dt className="text-xs text-slate-500">Venda atual</dt>
-                    <dd className="mt-1 tabular-nums">
-                      {money(row.currentPrice)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Sugerido</dt>
-                    <dd className="mt-1 font-semibold tabular-nums">
-                      {money(row.recommendedPrice)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Margem</dt>
-                    <dd className="mt-1 tabular-nums">
-                      {row.marginPercent == null
-                        ? "Sem dados"
-                        : `${row.marginPercent.toFixed(2)}%`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-slate-500">Meta</dt>
-                    <dd className="mt-1 tabular-nums">
-                      {row.targetMarginPercent}%
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            ))}
-          </div>
-        </section>
       )}
       <section className="space-y-4" aria-labelledby="ingredients-title">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -276,6 +227,50 @@ function ReviewReport({ report }: { report: Report }) {
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
+        </div>
+        <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:max-w-2xl">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="weekly-price-channel"
+              className="text-sm font-medium"
+            >
+              Canal de venda
+            </label>
+            <Select value={priceChannel} onValueChange={setPriceChannel}>
+              <SelectTrigger id="weekly-price-channel">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos os canais</SelectItem>
+                {priceOptions.channels.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="weekly-price-size" className="text-sm font-medium">
+              Tamanho
+            </label>
+            <Select value={priceSize} onValueChange={setPriceSize}>
+              <SelectTrigger id="weekly-price-size">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos os tamanhos</SelectItem>
+                {priceOptions.sizes.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-xs text-slate-500 sm:col-span-2">
+            Filtros aplicados aos itens vendidos dentro de cada card de insumo.
+          </p>
         </div>
         <div
           className="flex flex-wrap gap-2"
@@ -423,38 +418,14 @@ function ReviewReport({ report }: { report: Report }) {
                   válida, sem estimar um valor novo.
                 </p>
               )}
-              {item.affectedSheets.length > 0 ? (
-                <div className="mt-4 border-t border-slate-100 pt-3">
-                  <p className="mb-2 text-xs font-medium text-slate-500">
-                    Fichas potencialmente afetadas ({item.affectedSheets.length}
-                    )
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {item.affectedSheets.map((sheet) => (
-                      <Link
-                        key={sheet.id}
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 focus-visible:underline"
-                        to={`/admin/item-cost-sheets/${sheet.id}/custos`}
-                      >
-                        <FileText
-                          className="h-3.5 w-3.5 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="break-words">
-                          {sheet.name || "Abrir ficha"}
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                (item.status === "rise" || item.status === "drop") && (
-                  <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-amber-800">
-                    Nenhuma ficha vinculada. Confira o cadastro e os vínculos
-                    deste insumo.
-                  </p>
-                )
-              )}
+              <WeeklyCostAffectedProducts
+                ingredientName={item.name}
+                prices={filterWeeklyCostPrices(
+                  weeklyCostAffectedPrices(item, report.priceReviews),
+                  priceChannel,
+                  priceSize
+                )}
+              />
             </article>
           ))}
         </div>
@@ -707,6 +678,35 @@ export default function WeeklyCostReview() {
           }
         </Await>
       </Suspense>
+      <Suspense fallback={null}>
+        <Await resolve={data.history} errorElement={null}>
+          {(history) =>
+            history.length > 0 && (
+              <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
+                <summary className="cursor-pointer font-medium text-slate-700">
+                  Histórico de relatórios
+                </summary>
+                <ul className="mt-3 space-y-2">
+                  {history.map((entry) => (
+                    <li key={entry.id}>
+                      <Link
+                        to={`/admin/weekly-cost-review?reportId=${encodeURIComponent(
+                          entry.id
+                        )}`}
+                        className="underline underline-offset-4"
+                      >
+                        {new Date(entry.savedAt).toLocaleString("pt-BR", {
+                          timeZone: "America/Sao_Paulo",
+                        })}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )
+          }
+        </Await>
+      </Suspense>
       <details className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
         <summary className="cursor-pointer font-medium text-slate-700">
           Como os custos são comparados?
@@ -718,7 +718,10 @@ export default function WeeklyCostReview() {
           sua data é exibida. Sem histórico anterior, não calculamos um
           percentual. Unidades são normalizadas e variações permanecem
           separadas. Altas e quedas de pelo menos 5% em qualquer comparação
-          pedem revisão; o indicador geral usa a maior variação absoluta.
+          pedem revisão; o indicador geral usa a maior variação absoluta. A
+          análise mostra apenas essas altas e quedas quando afetam fichas ativas
+          de produtos ativos e publicados em pelo menos um canal de venda. A
+          revisão de margens considera somente os canais publicados.
         </p>
       </details>
     </div>

@@ -105,6 +105,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     const [channels, variations, sellingPriceConfig, sizeMap] = await Promise.all([
       db.itemSellingChannel.findMany({
+        where: { isActive: true },
         orderBy: [{ sortOrderIndex: "asc" }, { name: "asc" }],
         select: {
           id: true,
