@@ -61,6 +61,11 @@ import prismaClient from "~/lib/prisma/client.server";
 import { DecimalInput } from "~/components/inputs/inputs";
 import formatMoneyString from "~/utils/format-money-string";
 import { FinancialMonthlyClose } from "@prisma/client";
+import { buildMonthlyCloseData } from "~/domain/finance/build-monthly-close-data";
+import { MonthlyCloseImportDialog } from "~/domain/finance/components/monthly-close-import-dialog";
+import { authenticator } from "~/domain/auth/google.server";
+import { parseMonthlyCloseExcel } from "~/domain/finance/monthly-close-excel.server";
+import { mergeMonthlyCloseImport, validateImportValues } from "~/domain/finance/monthly-close-import";
 import { computeNetRevenueAmount } from "~/domain/finance/compute-net-revenue-amount";
 import { useToast } from "~/components/ui/use-toast";
 import { calcMonthlyCloseTotals } from "~/domain/finance/calc-monthly-close-totals";
@@ -68,6 +73,10 @@ import { getMarginContribStatus } from "~/domain/finance/get-margin-contrib-stat
 
 type LoaderData = {
   closes: MonthlyCloseRecord[];
+  latestCloseWithResult?: {
+    referenceMonth: number;
+    referenceYear: number;
+  } | null;
   monthlyCloseRepoMissing?: boolean;
 };
 
@@ -188,15 +197,29 @@ export async function loader({}: LoaderFunctionArgs) {
     return json<LoaderData>({ closes: [], monthlyCloseRepoMissing: true });
   }
 
-  const closes = await monthlyCloseRepo.findMany({
-    orderBy: [{ referenceYear: "desc" }, { referenceMonth: "desc" }],
-    take: 24,
-  });
+  const [closes, latestCloseWithResult] = await Promise.all([
+    monthlyCloseRepo.findMany({
+      orderBy: [{ referenceYear: "desc" }, { referenceMonth: "desc" }],
+      take: 24,
+    }),
+    monthlyCloseRepo.findFirst({
+      where: { resultadoLiquidoAmount: { not: 0 } },
+      orderBy: [{ referenceYear: "desc" }, { referenceMonth: "desc" }],
+      select: { referenceMonth: true, referenceYear: true },
+    }),
+  ]);
 
-  return json<LoaderData>({ closes, monthlyCloseRepoMissing: false });
+  return json<LoaderData>({ closes, latestCloseWithResult, monthlyCloseRepoMissing: false });
 }
 
 export async function action({ request }: ActionFunctionArgs) {
+  if (!(await authenticator.isAuthenticated(request)))
+    return json({ ok: false, message: "Não autorizado." }, { status: 401 });
+  if (Number(request.headers.get("content-length") || 0) > 12 * 1024 * 1024)
+    return json(
+      { ok: false, message: "Arquivo excede 10 MB." },
+      { status: 413 }
+    );
   const form = await request.formData();
   const intent = String(form.get("intent") || "save");
   const num = (k: string, def = 0) => {
@@ -215,6 +238,93 @@ export async function action({ request }: ActionFunctionArgs) {
       });
     }
 
+    if (intent === "import-preview") {
+      try {
+        const file = form.get("file");
+        if (!file || typeof file === "string")
+          throw new Error("Selecione um arquivo XLSX.");
+        const preview = await parseMonthlyCloseExcel(file);
+        const existing = await monthlyCloseRepo.findUnique({
+          where: {
+            referenceYear_referenceMonth: {
+              referenceYear: preview.referenceYear,
+              referenceMonth: preview.referenceMonth,
+            },
+          },
+        });
+        return json({
+          ok: true,
+          preview,
+          existing,
+          message: "Arquivo analisado. Revise antes de salvar.",
+        });
+      } catch (error) {
+        return json(
+          {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : "Não foi possível analisar o Excel.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+    if (intent === "import-save") {
+      try {
+        const values = JSON.parse(String(form.get("values") || "{}"));
+        validateImportValues(values);
+        if (form.get("reviewed") !== "true")
+          throw new Error(
+            "Confirme a revisão dos agrupamentos e divergências."
+          );
+        const saved = await prismaClient.$transaction(
+          async (tx) => {
+            const repo = tx.financialMonthlyClose;
+            const where = {
+              referenceYear_referenceMonth: {
+                referenceYear: values.referenceYear,
+                referenceMonth: values.referenceMonth,
+              },
+            };
+            const existing = await repo.findUnique({ where });
+            if (
+              (existing?.updatedAt.toISOString() ?? "") !==
+              String(form.get("version") ?? "")
+            )
+              throw new Error(
+                "O fechamento mudou. Analise o arquivo novamente antes de salvar."
+              );
+            if (existing && form.get("overwrite") !== "true")
+              throw new Error(
+                "Confirme a substituição do fechamento existente."
+              );
+            const merged = mergeMonthlyCloseImport(existing, values);
+            const data = buildMonthlyCloseData(merged);
+            return repo.upsert({ where, create: data, update: data });
+          },
+          { isolationLevel: "Serializable" }
+        );
+        return json({
+          ok: true,
+          saved,
+          message: `Fechamento de ${saved.referenceMonth}/${saved.referenceYear} importado e salvo.`,
+        });
+      } catch (error) {
+        return json(
+          {
+            ok: false,
+            message:
+              error instanceof Error
+                ? error.message
+                : "Falha ao salvar importação.",
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     if (intent === "delete") {
       const id = String(form.get("id") || "");
       if (!id) return json({ ok: false, message: "ID inválido." });
@@ -224,186 +334,12 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const referenceMonth = num("referenceMonth");
     const referenceYear = num("referenceYear");
-    const notes = String(form.get("notes") ?? "").trim();
-    const accountantDreSheetUrl = String(
-      form.get("accountantDreSheetUrl") ?? ""
-    ).trim();
-    const faturamentoMensalAmount = num("faturamentoMensalAmount");
-
     if (!referenceMonth || !referenceYear) {
       return json({ ok: false, message: "Informe mês e ano do fechamento." });
     }
 
-    // Base de caixa: receita do mês (já líquida das operadoras) menos custos variáveis manuais
-    const receitaExtratoBancoAmount = num("receitaExtratoBancoAmount");
-    const receitaDinheiroAmount = num("receitaDinheiroAmount");
-    const receitaBrutaAmount =
-      receitaExtratoBancoAmount + receitaDinheiroAmount;
-
-    // Dados informativos (alimentam cálculo da receita líquida)
-    const vendaCartaoAmount = num("vendaCartaoAmount");
-    const taxaCartaoPerc = num("taxaCartaoPerc");
-    const vendaMarketplaceAmount = num("vendaMarketplaceAmount");
-    const taxaMarketplacePerc = num("taxaMarketplacePerc");
-
-    // Custos fixos
-    const custoFixoPlanoSaudeAmount = num("custoFixoPlanoSaudeAmount");
-    const custoFixoFolhaFuncionariosAmount = num(
-      "custoFixoFolhaFuncionariosAmount"
-    );
-    const custoFixoProlaboreAmount = num("custoFixoProlaboreAmount");
-    const custoFixoRetiradaProlaboreAmount = num(
-      "custoFixoRetiradaProlaboreAmount"
-    );
-    const custoFixoRetiradaResultadoAmount = num(
-      "custoFixoRetiradaResultadoAmount"
-    );
-    const custoFixoParcelaFinanciamentoAmount = num(
-      "custoFixoParcelaFinanciamentoAmount"
-    );
-    const custoFixoAssessoriaMarketingAmount = num(
-      "custoFixoAssessoriaMarketingAmount"
-    );
-    const custoFixoFaturaCartaoAmount = num("custoFixoFaturaCartaoAmount");
-    const custoFixoTrafegoPagoAmount = num("custoFixoTrafegoPagoAmount");
-    const custoFixoTotalAmount = num("custoFixoTotalAmount");
-    const custoFixoOutrosAmount =
-      custoFixoTotalAmount -
-      (custoFixoPlanoSaudeAmount +
-        custoFixoFolhaFuncionariosAmount +
-        custoFixoProlaboreAmount +
-        custoFixoRetiradaProlaboreAmount +
-        custoFixoRetiradaResultadoAmount +
-        custoFixoParcelaFinanciamentoAmount +
-        custoFixoAssessoriaMarketingAmount +
-        custoFixoTrafegoPagoAmount +
-        custoFixoFaturaCartaoAmount);
-
-    // Custos variáveis (todos manuais)
-    const custoVariavelInsumosAmount = num("custoVariavelInsumosAmount");
-    const custoVariavelEntregaAmount = num("custoVariavelEntregaAmount");
-    const custoVariavelImpostosAmount = num("custoVariavelImpostosAmount");
-    const custoVariavelTotalAmount = num("custoVariavelTotalAmount");
-    const custoVariavelOutrosAmount =
-      custoVariavelTotalAmount -
-      (custoVariavelInsumosAmount +
-        custoVariavelEntregaAmount +
-        custoVariavelImpostosAmount);
-
-    const impostoAmount = custoVariavelImpostosAmount;
-    const impostoPerc =
-      receitaBrutaAmount > 0
-        ? Number(((impostoAmount / receitaBrutaAmount) * 100).toFixed(2))
-        : 0;
-
-    const entradasNaoOperacionaisAmount = num("entradasNaoOperacionaisAmount");
-    const saidasNaoOperacionaisAmount = num("saidasNaoOperacionaisAmount");
-    const entradasInvestimentoAmount = num("entradasInvestimentoAmount");
-    const saidasInvestimentoAmount = num("saidasInvestimentoAmount");
-
-    const vendaCartaoPerc =
-      receitaBrutaAmount > 0
-        ? (vendaCartaoAmount / receitaBrutaAmount) * 100
-        : 0;
-    const receitaBrutaCartao =
-      receitaBrutaAmount > 0 ? (receitaBrutaAmount * vendaCartaoPerc) / 100 : 0;
-    const taxaCartaoAmount =
-      receitaBrutaCartao > 0 ? (receitaBrutaCartao * taxaCartaoPerc) / 100 : 0;
-    const taxaMarketplaceAmount =
-      vendaMarketplaceAmount > 0
-        ? (vendaMarketplaceAmount * taxaMarketplacePerc) / 100
-        : 0;
-
-    const custoFixoTotalAmountNormalized = custoFixoTotalAmount;
-    const custoVariavelTotalAmountNormalized = custoVariavelTotalAmount;
-
-    const receitaLiquidaAmount = computeNetRevenueAmount({
-      receitaBrutaAmount,
-      vendaCartaoAmount,
-      taxaCartaoPerc,
-      impostoPerc,
-      vendaMarketplaceAmount,
-      taxaMarketplacePerc,
-    });
-    const custoFixoPerc =
-      receitaLiquidaAmount > 0
-        ? custoFixoTotalAmountNormalized / receitaLiquidaAmount
-        : 0;
-    const custoVariavelPerc =
-      receitaBrutaAmount > 0
-        ? custoVariavelTotalAmountNormalized / receitaBrutaAmount
-        : 0;
-
-    const pontoEquilibrioAmount =
-      receitaBrutaAmount > 0 && 1 - custoVariavelPerc !== 0
-        ? custoFixoTotalAmountNormalized / (1 - custoVariavelPerc)
-        : 0;
-
-    const margemContribAmount =
-      receitaBrutaAmount - custoVariavelTotalAmountNormalized;
-    const margemContribPerc =
-      receitaBrutaAmount > 0
-        ? (margemContribAmount / receitaBrutaAmount) * 100
-        : 0;
-    const resultadoNaoOperacionalAmount =
-      entradasNaoOperacionaisAmount - saidasNaoOperacionaisAmount;
-    const resultadoLiquidoAmount =
-      margemContribAmount - custoFixoTotalAmountNormalized;
-    const resultadoLiquidoPerc =
-      receitaBrutaAmount > 0
-        ? (resultadoLiquidoAmount / receitaBrutaAmount) * 100
-        : 0;
-
-    const data = {
-      referenceMonth,
-      referenceYear,
-      receitaExtratoBancoAmount,
-      receitaDinheiroAmount,
-      receitaBrutaAmount,
-      faturamentoMensalAmount,
-      vendaCartaoAmount,
-      vendaCartaoPerc,
-      taxaCartaoPerc,
-      taxaCartaoAmount,
-      impostoPerc,
-      impostoAmount,
-      vendaMarketplaceAmount,
-      taxaMarketplacePerc,
-      taxaMarketplaceAmount,
-      receitaLiquidaAmount,
-
-      custoFixoPlanoSaudeAmount,
-      custoFixoFolhaFuncionariosAmount,
-      custoFixoProlaboreAmount,
-      custoFixoRetiradaProlaboreAmount,
-      custoFixoRetiradaResultadoAmount,
-      custoFixoParcelaFinanciamentoAmount,
-      custoFixoAssessoriaMarketingAmount,
-      custoVariavelMarketingAmount: custoFixoTrafegoPagoAmount,
-      custoFixoFaturaCartaoAmount,
-      custoFixoOutrosAmount,
-
-      custoVariavelInsumosAmount,
-      custoVariavelEntregaAmount,
-      custoVariavelImpostosAmount,
-      custoVariavelOutrosAmount,
-
-      custoFixoTotalAmount: custoFixoTotalAmountNormalized,
-      custoVariavelTotalAmount: custoVariavelTotalAmountNormalized,
-      custoFixoPerc,
-      custoVariavelPerc,
-      pontoEquilibrioAmount,
-      margemContribAmount,
-      margemContribPerc,
-      entradasNaoOperacionaisAmount,
-      saidasNaoOperacionaisAmount,
-      entradasInvestimentoAmount,
-      saidasInvestimentoAmount,
-      resultadoLiquidoAmount,
-      resultadoLiquidoPerc,
-      accountantDreSheetUrl: accountantDreSheetUrl || null,
-      notes: notes || null,
-    };
+    const data = buildMonthlyCloseData(Object.fromEntries(form));
+    const { receitaLiquidaAmount } = data;
 
     await monthlyCloseRepo.upsert({
       where: {
@@ -561,7 +497,11 @@ function EditableField({
 }) {
   return (
     <FieldContainer label={label} note={note}>
-      <DecimalInput
+      {value < 0 ? (
+        <input name={name} type="number" step="any" value={value}
+          className={className} disabled={disabled} readOnly={readOnly}
+          onChange={(event) => onValueChange?.(Number(event.target.value))} />
+      ) : <DecimalInput
         key={keyValue}
         name={name}
         defaultValue={value}
@@ -570,7 +510,7 @@ function EditableField({
         onValueChange={onValueChange}
         disabled={disabled}
         readOnly={readOnly}
-      />
+      />}
     </FieldContainer>
   );
 }
@@ -924,7 +864,7 @@ function rateCobertura(coveragePerc: number) {
 }
 
 export default function AdminFinanceiroFechamentoMensal() {
-  const { closes, monthlyCloseRepoMissing } = useLoaderData<typeof loader>();
+  const { closes, latestCloseWithResult, monthlyCloseRepoMissing } = useLoaderData<typeof loader>();
   const action = useActionData<ActionData>();
   const nav = useNavigation();
   const submit = useSubmit();
@@ -933,6 +873,13 @@ export default function AdminFinanceiroFechamentoMensal() {
   const { toast } = useToast();
 
   const now = new Date();
+  const monthsSinceLatestResult = latestCloseWithResult
+    ? Math.max(
+        0,
+        (now.getFullYear() - latestCloseWithResult.referenceYear) * 12 +
+          now.getMonth() + 1 - latestCloseWithResult.referenceMonth
+      )
+    : null;
   const [referenceMonth, setReferenceMonth] = React.useState<number>(
     now.getMonth() + 1
   );
@@ -1009,7 +956,7 @@ export default function AdminFinanceiroFechamentoMensal() {
     currentDefaults?.taxaMarketplacePerc ?? 0
   );
   const [custoFixoPlanoSaude, setCustoFixoPlanoSaude] = React.useState<number>(
-    currentDefaults?.custoFixoFolhaAmount ?? 0
+    currentDefaults?.custoFixoPlanoSaudeAmount || currentDefaults?.custoFixoFolhaAmount || 0
   );
   const [custoFixoFolhaFuncionarios, setCustoFixoFolhaFuncionarios] =
     React.useState<number>(
@@ -1180,7 +1127,7 @@ export default function AdminFinanceiroFechamentoMensal() {
       setVendaMarketplaceAmount(close?.vendaMarketplaceAmount ?? 0);
       setTaxaMarketplacePerc(close?.taxaMarketplacePerc ?? 0);
       setCustoFixoPlanoSaude(
-        close?.custoFixoFolhaAmount ?? close?.custoFixoPlanoSaudeAmount ?? 0
+        close?.custoFixoPlanoSaudeAmount || close?.custoFixoFolhaAmount || 0
       );
       setCustoFixoFolhaFuncionarios(
         close?.custoFixoFolhaFuncionariosAmount ?? 0
@@ -1686,6 +1633,13 @@ export default function AdminFinanceiroFechamentoMensal() {
 
   return (
     <div className="space-y-6 mb-12">
+      <MonthlyCloseImportDialog onSaved={(close) => {
+        setReferenceMonth(close.referenceMonth);
+        setReferenceYear(close.referenceYear);
+        setSelectedReferenceMonth(close.referenceMonth);
+        setSelectedReferenceYear(close.referenceYear);
+        applyCloseValues(close as MonthlyCloseRecord);
+      }} />
       <Form method="post" className="space-y-6" ref={formRef}>
         <input type="hidden" name="intent" value="save" />
         <input type="hidden" name="referenceMonth" value={referenceMonth} />
@@ -1696,9 +1650,27 @@ export default function AdminFinanceiroFechamentoMensal() {
           </div>
         )}
 
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
-          Fechamento mensal
-        </h1>
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
+            Fechamento mensal
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {latestCloseWithResult ? (
+              <>
+                Último fechamento com resultado diferente de zero:{" "}
+                {MONTH_OPTIONS.find((month) => month.value === latestCloseWithResult.referenceMonth)?.label}
+                {" / "}{latestCloseWithResult.referenceYear}
+                {" · "}{monthsSinceLatestResult === 0
+                  ? "Atualizado até o mês atual"
+                  : `Falta${monthsSinceLatestResult === 1 ? "" : "m"} ${monthsSinceLatestResult} ${monthsSinceLatestResult === 1 ? "mês" : "meses"} até o mês atual`}
+              </>
+            ) : monthlyCloseRepoMissing ? (
+              "Histórico de fechamentos indisponível."
+            ) : (
+              "Nenhum fechamento com resultado diferente de zero."
+            )}
+          </p>
+        </div>
 
         {/* Top Summary Bar - KPIs Principais */}
         {showKpis && !isZenMode ? (

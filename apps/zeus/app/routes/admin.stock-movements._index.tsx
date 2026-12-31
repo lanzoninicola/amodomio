@@ -329,16 +329,18 @@ export async function loader({ request }: LoaderFunctionArgs) {
         : "active";
     const page = parsePage(url.searchParams.get("page"));
 
-    const items = (itemPrismaEntity.client as any).item.findMany({
-      select: {
-        id: true,
-        name: true,
-        classification: true,
-        purchaseUm: true,
-        consumptionUm: true,
-      },
-      orderBy: { name: "asc" },
-    }) as Promise<ItemFilterOption[]>;
+    const items = Promise.resolve(
+      (itemPrismaEntity.client as any).item.findMany({
+        select: {
+          id: true,
+          name: true,
+          classification: true,
+          purchaseUm: true,
+          consumptionUm: true,
+        },
+        orderBy: { name: "asc" },
+      })
+    ) as Promise<ItemFilterOption[]>;
 
     const result = await listStockMovementImportMovements({
       q,
@@ -356,9 +358,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     return defer({
       status: 200,
+      items,
       payload: {
         ...result,
-        items,
         filters: {
           q,
           movementId,
@@ -779,7 +781,7 @@ export default function AdminStockMovementsRoute() {
                 }
               >
                 <Await
-                  resolve={payload.items}
+                  resolve={(loaderData as any).items}
                   errorElement={
                     <p className="text-sm text-red-600">
                       Erro ao carregar itens.

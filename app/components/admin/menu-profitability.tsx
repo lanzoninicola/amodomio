@@ -307,10 +307,14 @@ export function StrategicMenuCard({
         {rises.length ? (
           <Popover>
             <PopoverTrigger asChild>
-              <button
-                type="button"
+              <Link
+                to={`/admin/weekly-cost-review?reportId=${encodeURIComponent(
+                  radar?.reportId || ""
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="min-w-0 text-left text-xs text-amber-800 hover:underline"
-                aria-label={`Ver ${rises.length} ingrediente(s) em alta de ${row.name}`}
+                aria-label={`Abrir Radar de ${rises[0].name} em nova aba`}
               >
                 <span className="flex items-center gap-1 font-semibold">
                   <TrendingUp className="h-4 w-4 shrink-0" />
@@ -323,7 +327,7 @@ export function StrategicMenuCard({
                     ? ` · +${rises.length - 1} ingrediente(s)`
                     : ""}
                 </span>
-              </button>
+              </Link>
             </PopoverTrigger>
             <PopoverContent className="space-y-2 text-xs">
               <p className="font-semibold">Altas no relatório salvo</p>
@@ -338,6 +342,8 @@ export function StrategicMenuCard({
               </p>
               <Link
                 className="block text-blue-700 hover:underline"
+                target="_blank"
+                rel="noopener noreferrer"
                 to={`/admin/weekly-cost-review?reportId=${encodeURIComponent(
                   radar?.reportId || ""
                 )}`}
