@@ -44,6 +44,11 @@ function summaryFromAny(summary: any) {
 }
 
 const SOURCE_TYPE_LABELS: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
+  gmail_xml: {
+    label: 'Gmail',
+    className: 'border-slate-200 bg-slate-100 text-slate-500',
+    icon: <Globe className="h-3 w-3" />,
+  },
   file_upload: {
     label: 'Arquivo',
     className: 'border-slate-200 bg-slate-100 text-slate-500',

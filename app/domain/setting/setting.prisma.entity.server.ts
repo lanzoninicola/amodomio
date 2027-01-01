@@ -124,7 +124,12 @@ class SettingPrismaEntity implements ISettingPrismaEntity {
   }
 
   async findAllContexts(): Promise<string[]> {
-    return await this.client.$queryRaw`SELECT DISTINCT context FROM Settings`;
+    const rows = await this.client.setting.findMany({
+      select: { context: true },
+      distinct: ["context"],
+      orderBy: { context: "asc" },
+    });
+    return rows.map((row) => row.context).filter((context) => context.trim().length > 0);
   }
 }
 

@@ -144,7 +144,7 @@ function movementMetadataBase(params: {
     direction: "entry",
     movementType: "import",
     sourceSystem:
-      params.line?.metadata?.source === "suitable" ? "suitable" : SOURCE_SYSTEM,
+      params.line?.metadata?.source === "gmail" ? "gmail" : params.line?.metadata?.source === "suitable" ? "suitable" : SOURCE_SYSTEM,
     sourceType: ALIAS_SOURCE_TYPE,
     ingredientName: params.line?.ingredientName || null,
     invoiceNumber: params.line?.invoiceNumber || null,
@@ -1664,8 +1664,11 @@ async function resolveDirectSupplierFromLookup(
 
 export async function createStockMovementImportBatchFromVisionPayload(params: {
   batchName: string;
-  sourceSystem?: "saipos" | "suitable";
-  sourceType?: typeof SOURCE_TYPE_VISION | typeof SOURCE_TYPE_API;
+  batchId?: string;
+  initialStatus?: "draft";
+  sourceAttachmentRef?: string;
+  sourceSystem?: "saipos" | "suitable" | "gmail";
+  sourceType?: typeof SOURCE_TYPE_VISION | typeof SOURCE_TYPE_API | "gmail_xml";
   uploadedBy?: string | null;
   originalFileName?: string | null;
   worksheetName?: string | null;
@@ -1738,12 +1741,13 @@ export async function createStockMovementImportBatchFromVisionPayload(params: {
     const sourceFingerprint = hashFingerprint({
       sourceSystem: params.sourceSystem || SOURCE_SYSTEM,
       sourceType: params.sourceType || SOURCE_TYPE_VISION,
-      ...(params.sourceSystem === "suitable"
+      ...(params.sourceSystem === "suitable" || params.sourceSystem === "gmail"
         ? {
             supplierName: supplier.supplierNameNormalized,
             supplierCnpj: supplier.supplierCnpj,
           }
         : {}),
+      ...(params.sourceSystem === "gmail" ? { invoiceKey: rawLine.rawData?.invoiceKey } : {}),
       movementAt: movementAt?.toISOString() || "",
       ingredientName: normalizeName(ingredientName),
       invoiceNumber,
@@ -1786,7 +1790,7 @@ export async function createStockMovementImportBatchFromVisionPayload(params: {
       sourceFingerprint,
       rawData: rawLine.rawData || {
         source:
-          params.sourceSystem === "suitable" ? "suitable" : "chatgpt-vision",
+          params.sourceSystem === "gmail" ? "gmail" : params.sourceSystem === "suitable" ? "suitable" : "chatgpt-vision",
         batchDefaults: {
           movementAt: params.movementAt?.toISOString() || null,
           invoiceNumber: params.invoiceNumber || null,
@@ -1797,7 +1801,7 @@ export async function createStockMovementImportBatchFromVisionPayload(params: {
       },
       metadata: {
         source:
-          params.sourceSystem === "suitable" ? "suitable" : "chatgpt-vision",
+          params.sourceSystem === "gmail" ? "gmail" : params.sourceSystem === "suitable" ? "suitable" : "chatgpt-vision",
         invoiceNumberProvidedByModel: Boolean(
           rawLine.invoiceNumber || params.invoiceNumber
         ),
@@ -1856,6 +1860,7 @@ export async function createStockMovementImportBatchFromVisionPayload(params: {
 
   const batch = await db.stockMovementImportBatch.create({
     data: {
+      ...(params.batchId ? { id: params.batchId } : {}),
       name:
         str(params.batchName) ||
         `Importação de movimentações por foto ${new Date().toLocaleString(
@@ -1863,7 +1868,7 @@ export async function createStockMovementImportBatchFromVisionPayload(params: {
         )}`,
       sourceSystem: params.sourceSystem || SOURCE_SYSTEM,
       sourceType: params.sourceType || SOURCE_TYPE_VISION,
-      status: derivePreApplyBatchStatus(summary),
+      status: params.initialStatus || derivePreApplyBatchStatus(summary),
       originalFileName:
         str(params.originalFileName) || "chatgpt-photo-import.json",
       worksheetName: str(params.worksheetName) || "chatgpt-vision",
@@ -1884,7 +1889,9 @@ export async function createStockMovementImportBatchFromVisionPayload(params: {
           status: line.status,
           errorCode: line.errorCode || null,
           errorMessage: line.errorMessage || null,
-          rawData: line.rawData,
+          rawData: params.sourceAttachmentRef
+            ? { ...line.rawData, gmailAttachmentRefs: [params.sourceAttachmentRef] }
+            : line.rawData,
           movementAt: line.movementAt || null,
           ingredientName: line.ingredientName || "",
           ingredientNameNormalized:
