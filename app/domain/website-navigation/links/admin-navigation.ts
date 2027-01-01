@@ -380,6 +380,13 @@ const ADMIN_NAVIGATION_LINKS: WebsiteNavigationConfig = {
               tags: ["semanal", "whatsapp", "insumos", "tendencias"],
             },
             {
+              title: "Famílias e marcas",
+              href: "/admin/item-comparison-families",
+              items: [],
+              disabled: false,
+              tags: ["familia", "marca", "comparacao", "insumo"],
+            },
+            {
               title: "Consulta de custo",
               href: "/admin/cost-monitoring",
               items: [],

@@ -1,3 +1,8 @@
+import { defer } from "@remix-run/node";
+import { Await } from "@remix-run/react";
+import { Suspense } from "react";
+import { ComparisonFilters } from "~/components/item-comparison/comparison-filters";
+import { loadComparisonOptions } from "~/domain/item/item-comparison.server";
 import type { LoaderFunctionArgs } from '@remix-run/node';
 import { Form, Link, useLoaderData } from '@remix-run/react';
 import { Filter, Search } from 'lucide-react';
@@ -11,7 +16,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~
 import { listItemCostHistoryTimeline } from '~/domain/item/item-cost-monitoring.server';
 import prismaClient from '~/lib/prisma/client.server';
 import { cn } from '~/lib/utils';
-import { ok, serverError } from '~/utils/http-response.server';
 
 const PAGE_SIZE = 50;
 
@@ -144,6 +148,8 @@ function shouldHideGlobalHistoryRow(
 }
 
 function buildPageHref(filters: {
+  familyId?: string;
+  brandId?: string;
   q: string;
   supplier: string;
   item: string;
@@ -155,6 +161,8 @@ function buildPageHref(filters: {
   page: number;
 }) {
   const searchParams = new URLSearchParams();
+  if (filters.familyId) searchParams.set("familyId", filters.familyId);
+  if (filters.brandId) searchParams.set("brandId", filters.brandId);
   if (filters.q) searchParams.set('q', filters.q);
   if (filters.supplier) searchParams.set('supplier', filters.supplier);
   if (filters.item) searchParams.set('item', filters.item);
@@ -168,97 +176,106 @@ function buildPageHref(filters: {
   return `/admin/global-cost-history${query ? `?${query}` : ''}`;
 }
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  try {
-    const url = new URL(request.url);
-    const q = str(url.searchParams.get('q'));
-    const supplier = str(url.searchParams.get('supplier'));
-    const item = str(url.searchParams.get('item'));
-    const from = str(url.searchParams.get('from'));
-    const to = str(url.searchParams.get('to'));
-    const source = parseSourceOption(url.searchParams.get('source'));
-    const variationRange = parseVariationRange(url.searchParams.get('variationRange'));
-    const sort = parseSortOption(url.searchParams.get('sort'));
-    const page = parsePage(url.searchParams.get('page'));
+export function loader({ request }: LoaderFunctionArgs) {
+  return defer({ payload: loadGlobalHistory(request) });
+}
 
-    const timeline = await listItemCostHistoryTimeline({
+async function loadGlobalHistory(request: Request) {
+  const url = new URL(request.url);
+  const familyId = str(url.searchParams.get("familyId")) || "all";
+  const brandId = str(url.searchParams.get("brandId")) || "all";
+  const comparisonOptions = await loadComparisonOptions();
+  const q = str(url.searchParams.get('q'));
+  const supplier = str(url.searchParams.get('supplier'));
+  const item = str(url.searchParams.get('item'));
+  const from = str(url.searchParams.get('from'));
+  const to = str(url.searchParams.get('to'));
+  const source = parseSourceOption(url.searchParams.get('source'));
+  const variationRange = parseVariationRange(url.searchParams.get('variationRange'));
+  const sort = parseSortOption(url.searchParams.get('sort'));
+  const page = parsePage(url.searchParams.get('page'));
+
+  const timeline = await listItemCostHistoryTimeline({
+    familyId, brandId,
+    q,
+    supplier,
+    item,
+    from: parseYmdStart(from),
+    to: parseYmdEnd(to),
+  });
+
+  const db = prismaClient as any;
+  const stockMovementReferenceIds = Array.from(new Set(
+    timeline
+      .filter((row: any) => String(row?.referenceType || '').trim() === 'stock-movement' && row?.referenceId)
+      .map((row: any) => String(row.referenceId)),
+  ));
+  const referencedMovements = stockMovementReferenceIds.length > 0
+    ? await db.stockMovement.findMany({
+        where: { id: { in: stockMovementReferenceIds } },
+        select: { id: true, itemId: true, deletedAt: true },
+      })
+    : [];
+  const movementLookup = new Map<string, { itemId: string | null; deletedAt: Date | null }>(
+    referencedMovements.map((movement: any) => [
+      String(movement.id),
+      { itemId: movement.itemId || null, deletedAt: movement.deletedAt || null },
+    ]),
+  );
+  const visibleTimeline = timeline.filter((row: any) => !shouldHideGlobalHistoryRow(row, movementLookup));
+
+  const filteredRows = visibleTimeline
+    .filter((row) => matchesSource(row, source))
+    .filter((row) => matchesVariationRange(getItemCostHistoryVariationPercent(row.previousCostAmount, row.costAmount), variationRange));
+  const orderedRows = sortRows(filteredRows, sort);
+  const totalItems = orderedRows.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedRows = orderedRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const sourceSummary = SOURCE_OPTIONS
+    .filter((option) => option.value !== 'all')
+    .reduce((acc, option) => {
+      acc[option.value] = filteredRows.filter((row) => String(row.source || '').trim().toLowerCase() === option.value).length;
+      return acc;
+    }, {} as Record<string, number>);
+
+  return {
+    comparisonOptions,
+    rows: paginatedRows,
+    summary: {
+      total: totalItems,
+      uniqueItems: new Set(filteredRows.map((row) => String(row.itemId || '')).filter(Boolean)).size,
+      uniqueSuppliers: new Set(filteredRows.map((row) => String(row.supplierName || '')).filter(Boolean)).size,
+      currentCount: filteredRows.filter((row) => Boolean(row.isCurrent)).length,
+      sourceSummary,
+    },
+    pagination: {
+      page: safePage,
+      pageSize: PAGE_SIZE,
+      totalItems,
+      totalPages,
+    },
+    filters: {
+      familyId, brandId,
       q,
       supplier,
       item,
-      from: parseYmdStart(from),
-      to: parseYmdEnd(to),
-    });
-
-    const db = prismaClient as any;
-    const stockMovementReferenceIds = Array.from(new Set(
-      timeline
-        .filter((row: any) => String(row?.referenceType || '').trim() === 'stock-movement' && row?.referenceId)
-        .map((row: any) => String(row.referenceId)),
-    ));
-    const referencedMovements = stockMovementReferenceIds.length > 0
-      ? await db.stockMovement.findMany({
-          where: { id: { in: stockMovementReferenceIds } },
-          select: { id: true, itemId: true, deletedAt: true },
-        })
-      : [];
-    const movementLookup = new Map<string, { itemId: string | null; deletedAt: Date | null }>(
-      referencedMovements.map((movement: any) => [
-        String(movement.id),
-        { itemId: movement.itemId || null, deletedAt: movement.deletedAt || null },
-      ]),
-    );
-    const visibleTimeline = timeline.filter((row: any) => !shouldHideGlobalHistoryRow(row, movementLookup));
-
-    const filteredRows = visibleTimeline
-      .filter((row) => matchesSource(row, source))
-      .filter((row) => matchesVariationRange(getItemCostHistoryVariationPercent(row.previousCostAmount, row.costAmount), variationRange));
-    const orderedRows = sortRows(filteredRows, sort);
-    const totalItems = orderedRows.length;
-    const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
-    const safePage = Math.min(page, totalPages);
-    const paginatedRows = orderedRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-
-    const sourceSummary = SOURCE_OPTIONS
-      .filter((option) => option.value !== 'all')
-      .reduce((acc, option) => {
-        acc[option.value] = filteredRows.filter((row) => String(row.source || '').trim().toLowerCase() === option.value).length;
-        return acc;
-      }, {} as Record<string, number>);
-
-    return ok({
-      rows: paginatedRows,
-      summary: {
-        total: totalItems,
-        uniqueItems: new Set(filteredRows.map((row) => String(row.itemId || '')).filter(Boolean)).size,
-        uniqueSuppliers: new Set(filteredRows.map((row) => String(row.supplierName || '')).filter(Boolean)).size,
-        currentCount: filteredRows.filter((row) => Boolean(row.isCurrent)).length,
-        sourceSummary,
-      },
-      pagination: {
-        page: safePage,
-        pageSize: PAGE_SIZE,
-        totalItems,
-        totalPages,
-      },
-      filters: {
-        q,
-        supplier,
-        item,
-        from,
-        to,
-        source,
-        variationRange,
-        sort,
-      },
-    });
-  } catch (error) {
-    return serverError(error);
-  }
+      from,
+      to,
+      source,
+      variationRange,
+      sort,
+    },
+  };
 }
 
 export default function AdminGlobalCostHistoryRoute() {
-  const loaderData = useLoaderData<typeof loader>();
-  const payload = (loaderData as any)?.payload || {};
+  const { payload } = useLoaderData<typeof loader>();
+  return <Suspense fallback={<p role="status">Carregando histórico de custos...</p>}><Await resolve={payload} errorElement={<p role="alert">Não foi possível carregar o histórico de custos.</p>}>{(resolved) => <GlobalHistoryContent payload={resolved} />}</Await></Suspense>;
+}
+
+function GlobalHistoryContent({ payload }: { payload: any }) {
   const rows = (payload.rows || []) as any[];
   const summary = payload.summary || {};
   const pagination = payload.pagination || {};
@@ -285,6 +302,7 @@ export default function AdminGlobalCostHistoryRoute() {
         </div>
 
         <Form method="get" className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_160px_160px_180px_220px_170px]">
+          <div className="lg:col-span-full"><ComparisonFilters options={payload.comparisonOptions} familyId={filters.familyId} brandId={filters.brandId} /></div>
           <div className="relative">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <Input

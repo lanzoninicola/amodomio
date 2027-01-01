@@ -1,3 +1,5 @@
+import { comparisonItemWhere, convertComparisonCost } from "./item-comparison";
+import { loadComparisonOptions } from "./item-comparison.server";
 import prismaClient from "~/lib/prisma/client.server";
 import { normalizeSupplierName } from "~/domain/supplier/supplier.prisma.entity.server";
 import {
@@ -82,25 +84,32 @@ export async function loadItemCostMonitoringPayload(request: Request) {
   const db = prismaClient as any;
   const url = new URL(request.url);
   const q = String(url.searchParams.get("q") || "").trim();
+  const familyId = url.searchParams.get("familyId") || "all";
+  const brandId = url.searchParams.get("brandId") || "all";
+  const comparisonOptions = await loadComparisonOptions();
+  const comparisonWhere = comparisonItemWhere(familyId, brandId);
   const itemIds = url.searchParams.getAll("itemId").map((value) => String(value).trim()).filter(Boolean);
   const averageWindowDays = await getItemAverageCostWindowDays();
   const chartWindowDays = Math.max(averageWindowDays, 60);
   const itemOptions = await db.item.findMany({
-    where: { active: true },
+    where: { active: true, archivedAt: null, ...comparisonWhere },
     select: {
       id: true,
       name: true,
       classification: true,
       purchaseUm: true,
       consumptionUm: true,
+      Brand: { select: { name: true } },
+      ComparisonFamily: { select: { name: true } },
     },
     orderBy: [{ name: "asc" }],
     take: 300,
   });
 
-  if (itemIds.length === 0 && !q) {
+  if (itemIds.length === 0 && !q && familyId === "all" && brandId === "all") {
     return {
-      filters: { q: "", itemIds: [] },
+      filters: { q: "", itemIds: [], familyId, brandId },
+      comparisonOptions,
       averageWindowDays,
       chartWindowDays,
       itemOptions,
@@ -111,16 +120,20 @@ export async function loadItemCostMonitoringPayload(request: Request) {
   const items = await db.item.findMany({
     where: {
       active: true,
+      archivedAt: null,
+      ...comparisonWhere,
       ...(itemIds.length > 0
         ? { id: { in: itemIds } }
-        : {
+        : q ? {
             OR: [
               { name: { contains: q, mode: "insensitive" } },
               { description: { contains: q, mode: "insensitive" } },
             ],
-          }),
+          } : {}),
     },
     include: {
+      Brand: true,
+      ComparisonFamily: true,
       ItemVariation: {
         where: { deletedAt: null },
         include: {
@@ -152,11 +165,12 @@ export async function loadItemCostMonitoringPayload(request: Request) {
       },
     },
     orderBy: [{ name: "asc" }],
-    take: 20,
+    ...(familyId === "all" && brandId === "all" ? { take: 20 } : {}),
   });
 
   return {
-    filters: { q, itemIds },
+    filters: { q, itemIds, familyId, brandId },
+    comparisonOptions,
     averageWindowDays,
     chartWindowDays,
     itemOptions,
@@ -218,6 +232,10 @@ export async function loadItemCostMonitoringPayload(request: Request) {
       return {
         id: item.id,
         name: item.name,
+        brandName: item.Brand?.name || null,
+        familyName: item.ComparisonFamily?.name || null,
+        comparisonUnit: item.ComparisonFamily?.comparisonUnit || null,
+        comparisonCost: item.ComparisonFamily ? convertComparisonCost(metrics.latestCostPerConsumptionUnit, item.consumptionUm, item.ComparisonFamily.comparisonUnit) : null,
         consumptionUm: item.consumptionUm,
         purchaseUm: item.purchaseUm,
         trendUnit: item.consumptionUm || item.purchaseUm || currentCost?.unit || null,
@@ -225,6 +243,7 @@ export async function loadItemCostMonitoringPayload(request: Request) {
           ? {
               costAmount: Number(metrics.latestCost.costAmount || 0),
               normalizedCostAmount: metrics.latestCostPerConsumptionUnit,
+              supplierName: getSupplierNameFromMetadata(metrics.latestCost.metadata),
               unit: metrics.latestCost.unit || item.purchaseUm || item.consumptionUm || null,
               validFrom: metrics.latestCost.validFrom || metrics.latestCost.createdAt || null,
               source: metrics.latestCost.source || null,
@@ -244,6 +263,10 @@ export async function loadSupplierItemCostsPayload(request: Request) {
   const db = prismaClient as any;
   const url = new URL(request.url);
   const supplierName = String(url.searchParams.get("supplier") || "").trim();
+  const familyId = url.searchParams.get("familyId") || "all";
+  const brandId = url.searchParams.get("brandId") || "all";
+  const comparisonOptions = await loadComparisonOptions();
+  const comparisonWhere = comparisonItemWhere(familyId, brandId);
 
   const allSuppliers = (
     await db.supplier.findMany({
@@ -256,12 +279,13 @@ export async function loadSupplierItemCostsPayload(request: Request) {
   }));
 
   if (!supplierName) {
-    return { supplierName: "", suppliers: allSuppliers, items: [] };
+    return { supplierName: "", suppliers: allSuppliers, items: [], familyId, brandId, comparisonOptions };
   }
 
   // Fetch history rows matching the supplier name in metadata (PostgreSQL JSON path filter)
   const historyRows = await db.itemCostVariationHistory.findMany({
     where: {
+      ItemVariation: { Item: { ...comparisonWhere } },
       metadata: {
         path: ["supplierName"],
         string_contains: supplierName,
@@ -312,12 +336,12 @@ export async function loadSupplierItemCostsPayload(request: Request) {
   const uniqueItemIds = Array.from(itemIdSet);
 
   if (uniqueItemIds.length === 0) {
-    return { supplierName, suppliers: allSuppliers, items: [] };
+    return { supplierName, suppliers: allSuppliers, items: [], familyId, brandId, comparisonOptions };
   }
 
   // Fetch items with full history to compare all suppliers
   const items = await db.item.findMany({
-    where: { id: { in: uniqueItemIds }, active: true },
+    where: { id: { in: uniqueItemIds }, active: true, archivedAt: null, ...comparisonWhere },
     include: {
       ItemVariation: {
         where: { deletedAt: null },
@@ -344,6 +368,7 @@ export async function loadSupplierItemCostsPayload(request: Request) {
 
   return {
     supplierName,
+    familyId, brandId, comparisonOptions,
     suppliers: allSuppliers,
     items: items.map((item: any) => {
       const baseVariation = pickPrimaryItemVariation(item);
@@ -409,6 +434,8 @@ function getImportBatchIdFromMetadata(metadata: unknown): string | null {
 }
 
 export async function listItemCostHistoryTimeline(params: {
+  familyId?: string;
+  brandId?: string;
   q?: string;
   supplier?: string;
   item?: string;
@@ -432,12 +459,13 @@ export async function listItemCostHistoryTimeline(params: {
     };
   }
 
-  if (item) {
+  if (item || Object.keys(comparisonItemWhere(params.familyId, params.brandId)).length) {
     where.ItemVariation = {
       is: {
         Item: {
           is: {
-            name: { contains: item, mode: "insensitive" },
+            ...comparisonItemWhere(params.familyId, params.brandId),
+            ...(item ? { name: { contains: item, mode: "insensitive" } } : {}),
           },
         },
       },

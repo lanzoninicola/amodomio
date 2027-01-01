@@ -10,6 +10,13 @@ import {
   DialogTrigger,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { useToast } from "~/components/ui/use-toast";
 import {
   importFields,
@@ -35,6 +42,9 @@ export function MonthlyCloseImportDialog({
   const fetcher = useFetcher<Result>();
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
+  const [file, setFile] = React.useState<File | null>(null);
+  const [month, setMonth] = React.useState("");
+  const [year, setYear] = React.useState("");
   const [preview, setPreview] = React.useState<ImportPreview | null>(null);
   const [existing, setExisting] = React.useState<Record<string, any> | null>(
     null
@@ -125,10 +135,70 @@ export function MonthlyCloseImportDialog({
         <DialogHeader>
           <DialogTitle>Importar fechamento mensal</DialogTitle>
           <DialogDescription>
-            Selecione o Excel da contadora, revise os valores e aprove para
-            salvar.
+            Informe o mês e o ano, selecione o Excel da contadora e revise antes
+            de salvar.
           </DialogDescription>
         </DialogHeader>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label htmlFor="import-reference-month" className="text-sm">
+              Mês de referência do arquivo
+            </label>
+            <Select
+              value={month}
+              disabled={busy}
+              onValueChange={(value) => {
+                setMonth(value);
+                setPreview(null);
+                setReviewed(false);
+              }}
+            >
+              <SelectTrigger id="import-reference-month">
+                <SelectValue placeholder="Selecione o mês" />
+              </SelectTrigger>
+              <SelectContent>
+                {[
+                  "Janeiro",
+                  "Fevereiro",
+                  "Março",
+                  "Abril",
+                  "Maio",
+                  "Junho",
+                  "Julho",
+                  "Agosto",
+                  "Setembro",
+                  "Outubro",
+                  "Novembro",
+                  "Dezembro",
+                ].map((label, index) => (
+                  <SelectItem key={label} value={String(index + 1)}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="import-reference-year" className="text-sm">
+              Ano de referência do arquivo
+            </label>
+            <Input
+              id="import-reference-year"
+              type="number"
+              min={2000}
+              max={2100}
+              step={1}
+              placeholder="Ex.: 2026"
+              value={year}
+              disabled={busy}
+              onChange={(event) => {
+                setYear(event.target.value);
+                setPreview(null);
+                setReviewed(false);
+              }}
+            />
+          </div>
+        </div>
         <label className="space-y-2 text-sm">
           Arquivo Excel (.xlsx, até 10 MB)
           <Input
@@ -136,20 +206,44 @@ export function MonthlyCloseImportDialog({
             accept=".xlsx"
             disabled={busy}
             onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
+              setFile(event.target.files?.[0] ?? null);
               setPreview(null);
               setReviewed(false);
-              const form = new FormData();
-              form.set("intent", "import-preview");
-              form.set("file", file);
-              fetcher.submit(form, {
-                method: "post",
-                encType: "multipart/form-data",
-              });
             }}
           />
         </label>
+        <p className="text-xs text-muted-foreground">
+          Informe o período deste arquivo. Vamos conferir se ele corresponde aos
+          dados da planilha antes de apresentar os valores.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={
+            busy ||
+            !file ||
+            !month ||
+            !Number.isInteger(Number(year)) ||
+            Number(year) < 2000 ||
+            Number(year) > 2100
+          }
+          onClick={() => {
+            if (!file) return;
+            setPreview(null);
+            setReviewed(false);
+            const form = new FormData();
+            form.set("intent", "import-preview");
+            form.set("file", file);
+            form.set("referenceMonth", month);
+            form.set("referenceYear", year);
+            fetcher.submit(form, {
+              method: "post",
+              encType: "multipart/form-data",
+            });
+          }}
+        >
+          Analisar arquivo
+        </Button>
         {busy && (
           <p role="status">
             {fetcher.formData?.get("intent") === "import-save"

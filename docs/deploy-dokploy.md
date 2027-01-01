@@ -21,11 +21,11 @@ npm run deploy:public
 npm run deploy:all
 ```
 
-- `deploy:zeus`: envia o commit atual para `origin/master`.
+- `deploy:zeus`: cria um commit com todas as alterações pendentes, se houver, e envia para `origin/master`.
 - `deploy:public`: promove o commit atual para `origin/deploy/public`. Exige que esse commit já seja o de `origin/master`; não envia `master` implicitamente.
 - `deploy:all`: verifica os dois destinos antes dos pushes e envia o mesmo commit primeiro para `master`, depois para `deploy/public`.
 
-O primeiro `deploy:public` ou `deploy:all` cria a branch remota `deploy/public` caso não exista. Nenhuma branch local é criada ou trocada. O script exige árvore limpa, atualiza as referências remotas e recusa retrocessos ou divergências. Não faz commit automático, merge, force push, migrações nem alterações de DNS. Se o destino já contém o commit, informa que não solicitou novo deploy; para repetir o deploy desse commit, usar o painel do Dokploy.
+O primeiro `deploy:public` ou `deploy:all` cria a branch remota `deploy/public` caso não exista. Nenhuma branch local é criada ou trocada. Em `deploy:zeus` e `deploy:all`, o script executa `git add -A` e cria um commit se houver alterações pendentes, incluindo arquivos novos e exclusões. Revise as alterações antes de executar. A mensagem padrão é `chore: save pending changes before deploy`; use `DEPLOY_COMMIT_MESSAGE` para personalizá-la. O comando `deploy:public` exige árvore limpa. O script atualiza as referências remotas e recusa conflitos, retrocessos ou divergências. Não faz merge, force push, migrações nem alterações de DNS. Se o destino já contém o commit, informa que não solicitou novo deploy; para repetir o deploy desse commit, usar o painel do Dokploy.
 
 As publicações de `deploy:all` são sequenciais e não atômicas: se o segundo push falhar, Zeus pode já estar publicando. Corrigir a falha e repetir o comando promove o destino pendente. Os builds também podem concluir em momentos diferentes. Mudanças compartilhadas e de banco precisam continuar compatíveis com as versões dos dois serviços; migrações são uma etapa explícita e separada.
 

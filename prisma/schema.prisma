@@ -271,6 +271,23 @@ model PurchaseShoppingListItem {
   @@map("purchase_shopping_list_items")
 }
 
+model Brand {
+  id             String @id @default(uuid())
+  name           String
+  normalizedName String @unique @map("normalized_name")
+  Items          Item[]
+  @@map("brands")
+}
+
+model ItemComparisonFamily {
+  id             String @id @default(uuid())
+  name           String
+  normalizedName String @unique @map("normalized_name")
+  comparisonUnit String @map("comparison_unit") // KG | L | UN
+  Items          Item[]
+  @@map("item_comparison_families")
+}
+
 model Item {
   id                          String    @id @default(uuid())
   name                        String
@@ -278,6 +295,10 @@ model Item {
   classification              String
   recipeVariationPolicy       String    @default("auto") @map("recipe_variation_policy") // auto | hide | show
   categoryId                  String?   @map("category_id")
+  brandId                     String?   @map("brand_id")
+  comparisonFamilyId          String?   @map("comparison_family_id")
+  Brand                       Brand? @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  ComparisonFamily            ItemComparisonFamily? @relation(fields: [comparisonFamilyId], references: [id], onDelete: SetNull)
   purchaseUm                  String?   @map("purchase_um")
   consumptionUm               String?   @map("consumption_um")
   purchaseToConsumptionFactor Float?    @map("purchase_to_consumption_factor")
@@ -321,6 +342,8 @@ model Item {
   @@index([classification], map: "items_classification_idx")
   @@index([active, classification], map: "items_active_classification_idx")
   @@index([archivedAt], map: "items_archived_at_idx")
+  @@index([brandId])
+  @@index([comparisonFamilyId])
   @@map("items")
 }
 

@@ -59,3 +59,39 @@ it("saves quantities and units for valid items", async () => {
     { itemId: "p", quantity: 0.5, unit: "KG" },
   ]);
 });
+
+it("defaults to UN while keeping original entry units and each supplier's latest unit", async () => {
+  mocks.find.mockResolvedValue([{
+    id: "p", name: "Produto", purchaseUm: "KG", consumptionUm: "G", ItemUnit: [],
+    StockMovement: [
+      { quantityUnit: " cx ", movementUnit: "KG", Supplier: { id: "s", name: "Fornecedor" } },
+      { quantityUnit: "FD", Supplier: { id: "other", name: "Outro" } },
+      { quantityUnit: "UN", Supplier: { id: "s", name: "Fornecedor" } },
+    ],
+  }]);
+  const [item] = await listMobilePurchaseCatalog();
+  expect(item.defaultUnit).toBe("UN");
+  expect(item.supplierUnits).toEqual({ s: "CX", other: "FD" });
+  expect(item.unitOptions).toEqual(expect.arrayContaining(["CX", "FD", "UN"]));
+  expect(item.suppliers).toHaveLength(2);
+  await createMobilePurchaseList("Compras", [{ itemId: "p", quantity: 2, unit: "CX" }]);
+  expect(mocks.create).toHaveBeenCalled();
+});
+it("defaults to UN regardless of movement and item units", async () => {
+  mocks.find.mockResolvedValue([{ id: "p", name: "Produto", purchaseUm: "KG", ItemUnit: [],
+    StockMovement: [{ movementUnit: "CX", Supplier: null }] }]);
+  expect((await listMobilePurchaseCatalog())[0].defaultUnit).toBe("UN");
+  mocks.find.mockResolvedValue([{ id: "p", name: "Produto", purchaseUm: "KG", ItemUnit: [], StockMovement: [] }]);
+  expect((await listMobilePurchaseCatalog())[0].defaultUnit).toBe("UN");
+});
+
+it("keeps the latest imported product name for each supplier", async () => {
+  mocks.find.mockResolvedValue([{ id: "p", name: "Produto interno", ItemUnit: [], StockMovement: [
+    { Supplier: { id: "s", name: "Fornecedor" }, ImportLine: { ingredientName: "Produto fornecedor CX 12" } },
+    { Supplier: { id: "s", name: "Fornecedor" }, ImportLine: { ingredientName: "Nome antigo" } },
+    { Supplier: { id: "other", name: "Outro" }, metadata: { ingredientName: "Produto outro" } },
+  ] }]);
+  const [item] = await listMobilePurchaseCatalog();
+  expect(item.name).toBe("Produto interno");
+  expect(item.supplierNames).toEqual({ s: "Produto fornecedor CX 12", other: "Produto outro" });
+});

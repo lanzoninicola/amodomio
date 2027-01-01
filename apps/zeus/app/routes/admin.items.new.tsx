@@ -1,3 +1,5 @@
+import { ItemComparisonFields } from "~/components/item-comparison/item-comparison-fields";
+import { ItemComparisonValidationError, loadComparisonOptions, readItemComparisonData, comparisonCreateData } from "~/domain/item/item-comparison.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { redirect } from "@remix-run/node";
 import { Form, Link, useActionData, useLoaderData } from "@remix-run/react";
@@ -36,7 +38,8 @@ function normalizeUnit(value: FormDataEntryValue | null) {
 export async function loader({ }: LoaderFunctionArgs) {
   try {
     const db = prismaClient as any;
-    const [categories, unitOptions] = await Promise.all([
+    const [comparisonOptions, categories, unitOptions] = await Promise.all([
+      loadComparisonOptions(),
       db.category.findMany({
         where: { type: "item" },
         select: { id: true, name: true },
@@ -46,6 +49,7 @@ export async function loader({ }: LoaderFunctionArgs) {
     ]);
 
     return ok({
+      comparisonOptions,
       categories,
       unitOptions,
       classifications: ITEM_CLASSIFICATIONS,
@@ -95,12 +99,14 @@ export async function action({ request }: ActionFunctionArgs) {
       ? await buildUniqueItemSellingSlug(db, name)
       : null;
 
+    const comparisonData = comparisonCreateData(await readItemComparisonData(formData, db));
     const item = await db.item.create({
       data: {
+        ...comparisonData,
         name,
         description: description || null,
         classification,
-        categoryId,
+        ...(categoryId ? { Category: { connect: { id: categoryId } } } : {}),
         consumptionUm,
         active: toBool(formData.get("active")),
         canPurchase: toBool(formData.get("canPurchase")),
@@ -122,6 +128,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     throw redirect(`/admin/items/${item.id}/main`);
   } catch (error) {
+    if (error instanceof ItemComparisonValidationError) return badRequest(error.message);
     if (error instanceof Response) throw error;
     return serverError(error);
   }
@@ -189,6 +196,7 @@ export default function AdminItemsNewPage() {
             </div>
           </div>
 
+          <ItemComparisonFields options={payload.comparisonOptions} />
           <div>
             <Label htmlFor="description">Descrição</Label>
             <Input id="description" name="description" />

@@ -1,3 +1,4 @@
+import { ItemComparisonFields } from "~/components/item-comparison/item-comparison-fields";
 import {
   Form,
   Link,
@@ -40,7 +41,7 @@ import { Separator } from "~/components/ui/separator";
 export const meta = buildAdminItemsMeta("Principal");
 
 export default function AdminItemMainTab() {
-  const { item, classifications, unitOptions, categories } =
+  const { item, classifications, unitOptions, categories, comparisonOptions } =
     useOutletContext<AdminItemOutletContext>();
   const [classificationValue, setClassificationValue] = useState(
     item.classification || classifications[0] || ""
@@ -412,6 +413,8 @@ export default function AdminItemMainTab() {
                 </Select>
               </div>
             </div>
+
+            <ItemComparisonFields key={`${item.id}-${item.brandId}-${item.comparisonFamilyId}`} options={comparisonOptions} brandId={item.brandId} familyId={item.comparisonFamilyId} />
 
             <div>
               <Label htmlFor="description">Descrição</Label>

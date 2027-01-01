@@ -1,3 +1,4 @@
+import { ComparisonFilters } from "~/components/item-comparison/comparison-filters";
 import type { LoaderFunctionArgs } from "@remix-run/node";
 import {
   Link,
@@ -174,15 +175,18 @@ export default function AdminMobilePedidoFornecedorProdutos() {
       }))
   );
 
+  const [familyId, setFamilyId] = useState("all");
+  const families = Array.from(new Map<string, any>((itemRows as any[]).flatMap(row => row.family ? [[row.family.id, row.family]] : [])).values()).sort((a, b) => a.name.localeCompare(b.name));
   const visibleItems = useMemo(() => {
     const query = itemQuery.trim().toLowerCase();
-    if (!query) return itemRows as any[];
+
     return (itemRows as any[]).filter((row) =>
+      (familyId === "all" || (familyId === "none" ? !row.family : row.family?.id === familyId)) &&
       String(row.itemName || "")
         .toLowerCase()
         .includes(query)
     );
-  }, [itemQuery, itemRows]);
+  }, [itemQuery, itemRows, familyId]);
 
   function toggleItem(itemId: string) {
     const row = (itemRows as any[]).find((item) => item.itemId === itemId);
@@ -465,7 +469,8 @@ export default function AdminMobilePedidoFornecedorProdutos() {
               ))}
             </section>
 
-            <div data-supplier-product-list-font-scale className="space-y-2">
+            <ComparisonFilters options={{ families, brands: [] }} familyId={familyId} onFamilyChange={setFamilyId} brands={false} />
+          <div data-supplier-product-list-font-scale className="space-y-2">
               {visibleItems.map((row: any) => {
                 const selected = selectedItems[row.itemId];
                 const isSelected = Boolean(selected);

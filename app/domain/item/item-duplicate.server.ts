@@ -75,6 +75,8 @@ export async function duplicateItemWithLinkedRecords(
           classification: source.classification,
           recipeVariationPolicy: source.recipeVariationPolicy,
           categoryId: source.categoryId,
+          brandId: source.brandId,
+          comparisonFamilyId: source.comparisonFamilyId,
           purchaseUm: source.purchaseUm,
           consumptionUm: source.consumptionUm,
           purchaseToConsumptionFactor: source.purchaseToConsumptionFactor,

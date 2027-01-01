@@ -1,3 +1,5 @@
+import { ItemComparisonValidationError, loadComparisonOptions, readItemComparisonData } from "~/domain/item/item-comparison.server";
+import type { ComparisonOptions } from "~/domain/item/item-comparison";
 import { redirect } from "@remix-run/node";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import {
@@ -227,6 +229,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
         : Promise.resolve([]);
 
     const [
+      comparisonOptions,
       loadedItem,
       averageWindowDays,
       unitOptions,
@@ -236,6 +239,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
       recipeAssistantItems,
       chatGptProjectUrlSetting,
     ] = await Promise.all([
+      loadComparisonOptions(),
       db.item.findUnique({
         where: { id },
         include: {
@@ -614,6 +618,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
         _linkedRecipeCount: linkedRecipeCount,
         _itemCostSheetCount: countItemCostSheetGroups(itemCostSheetCountRows),
       },
+      comparisonOptions,
       costMetrics,
       costAverageWindows,
       averageWindowDays,
@@ -699,13 +704,15 @@ export async function action({ request, params }: ActionFunctionArgs) {
         ? false
         : toBool(formData.get("canSell"));
 
+      const comparisonData = await readItemComparisonData(formData, db);
       await db.item.update({
         where: { id },
         data: {
+          ...comparisonData,
           name,
           description: description || null,
           classification,
-          categoryId,
+          Category: categoryId ? { connect: { id: categoryId } } : { disconnect: true },
           recipeVariationPolicy,
           consumptionUm,
           active: currentItem?.archivedAt
@@ -1364,11 +1371,13 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
     return badRequest("Ação inválida");
   } catch (error) {
+    if (error instanceof ItemComparisonValidationError) return badRequest(error.message);
     return serverError(error);
   }
 }
 
 export type AdminItemOutletContext = {
+  comparisonOptions: ComparisonOptions;
   item: any;
   classifications: readonly string[];
   unitOptions: string[];
@@ -1529,6 +1538,7 @@ export default function AdminItemDetailLayout() {
 
         <Outlet
           context={{
+            comparisonOptions: (loaderData?.payload as any)?.comparisonOptions,
             item,
             classifications: ITEM_CLASSIFICATIONS,
             unitOptions,

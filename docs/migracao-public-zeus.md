@@ -87,4 +87,4 @@ A troca efetiva de DNS e a desativação do projeto Vercel dependem da validaç�
 
 ## Branches de publicação
 
-Zeus mantém o deploy automático existente pela `master`; Public acompanha `deploy/public` em serviço independente. Os comandos `deploy:zeus`, `deploy:public` e `deploy:all` enviam commits já revisados, sem commit automático ou force push. Regras e configuração estão no [guia de publicação](deploy-dokploy.md).
+Zeus mantém o deploy automático existente pela `master`; Public acompanha `deploy/public` em serviço independente. Os comandos `deploy:zeus`, `deploy:public` e `deploy:all` publicam sem force push. Zeus e All criam automaticamente um commit com todas as alterações pendentes; Public exige árvore limpa e um commit já publicado em master. Regras e configuração estão no [guia de publicação](deploy-dokploy.md).

@@ -9,6 +9,7 @@ import {
 } from "@remix-run/react";
 import { Check, Minus, Plus, Search, ShoppingBasket } from "lucide-react";
 import { Suspense, useMemo, useState } from "react";
+import { SearchableSelect } from "~/components/ui/searchable-select";
 import {
   createMobilePurchaseList,
   listMobilePurchaseCatalog,
@@ -74,11 +75,16 @@ import {
 } from "~/components/ui/select";
 
 type CatalogItem = {
+  family: { id: string; name: string; comparisonUnit: string } | null;
+  brandName: string | null;
+  classification: string | null;
   suppliers: { id: string; name: string }[];
   id: string;
   name: string;
   unitOptions: string[];
   defaultUnit: string;
+  supplierUnits: Record<string, string>;
+  supplierNames: Record<string, string>;
 };
 
 type Selection = Record<string, { quantity: string; unit: string }>;
@@ -112,7 +118,10 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const [supplierId, setSupplierId] = useState("all");
+  const [familyId, setFamilyId] = useState("all");
+  const families = Array.from(new Map(catalog.flatMap(item => item.family ? [[item.family.id, item.family] as const] : [])).values()).sort((a, b) => a.name.localeCompare(b.name));
   const [selectedOnly, setSelectedOnly] = useState(false);
+  const [showSemiFinished, setShowSemiFinished] = useState(false);
   const suppliers = Array.from(
     new Map(
       catalog
@@ -127,14 +136,18 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
     const normalizedQuery = normalizeSearch(query);
     return catalog.filter(
       (item) =>
-        normalizeSearch(item.name).includes(normalizedQuery) &&
+        normalizeSearch([item.name, item.brandName, item.supplierNames[supplierId]].filter(Boolean).join(" ")).includes(normalizedQuery) &&
+        (familyId === "all" || (familyId === "none" ? !item.family : item.family?.id === familyId)) &&
         (supplierId === "all" ||
           (supplierId === "none"
             ? !item.suppliers.length
             : item.suppliers.some((supplier) => supplier.id === supplierId))) &&
+        (showSemiFinished || item.classification !== "semi_acabado" || Boolean(selection[item.id])) &&
         (!selectedOnly || selection[item.id])
+    ).sort((a, b) =>
+      (a.supplierNames[supplierId] || a.name).localeCompare(b.supplierNames[supplierId] || b.name, "pt-BR")
     );
-  }, [catalog, query, supplierId, selectedOnly, selection]);
+  }, [catalog, query, supplierId, familyId, selectedOnly, showSemiFinished, selection]);
 
   function toggleItem(item: CatalogItem) {
     setSelection((current) => {
@@ -172,7 +185,7 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
   }
 
   return (
-    <Form method="post" className="space-y-4 pb-8">
+    <Form method="post" className="min-w-0 space-y-3 pb-24">
       <label className="block">
         <span className="text-sm font-semibold text-slate-900">
           Nome da lista
@@ -185,6 +198,38 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
         />
       </label>
 
+      <div>
+        <label htmlFor="supplier-filter" className="mb-2 block text-sm font-semibold text-slate-900">
+          Fornecedor
+        </label>
+        <SearchableSelect
+          id="supplier-filter"
+          value={supplierId}
+          onValueChange={setSupplierId}
+          options={[
+            { value: "all", label: "Todos os fornecedores" },
+            { value: "none", label: "Sem fornecedor no histórico" },
+            ...suppliers.map((supplier) => ({
+              value: supplier.id,
+              label: supplier.name,
+            })),
+          ]}
+          placeholder="Selecionar fornecedor"
+          searchPlaceholder="Buscar fornecedor..."
+          emptyText="Nenhum fornecedor encontrado."
+          triggerClassName="h-12 w-full min-w-0 max-w-none justify-between rounded-lg border-slate-300 px-4 text-base"
+          contentClassName="w-[var(--radix-popover-trigger-width)] p-0"
+        />
+      </div>
+      <p className="text-xs text-slate-500">
+        Fornecedores identificados nas entradas de estoque. O filtro não altera
+        os produtos selecionados.
+      </p>
+      <details className="rounded-xl border border-slate-200 bg-white p-3">
+        <summary className="cursor-pointer py-1 text-sm font-semibold text-slate-700">
+          Filtrar produtos{familyId !== "all" || query.trim() || showSemiFinished ? " • filtros ativos" : ""}
+        </summary>
+        <div className="mt-3 space-y-3">
       <label className="block">
         <span className="text-sm font-semibold text-slate-900">Produtos</span>
         <div className="mt-2 flex items-center gap-2">
@@ -193,7 +238,7 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Ex.: bebidas"
-            className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 text-sm outline-none focus:border-slate-900"
+            className="h-12 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 text-base outline-none focus:border-slate-900"
           />
           <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500">
             <Search className="h-4 w-4" />
@@ -201,27 +246,28 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
         </div>
       </label>
 
-      <Select value={supplierId} onValueChange={setSupplierId}>
-        <SelectTrigger aria-label="Filtrar por fornecedor">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">Todos os fornecedores</SelectItem>
-          <SelectItem value="none">Sem fornecedor no histórico</SelectItem>
-          {suppliers.map((supplier) => (
-            <SelectItem key={supplier.id} value={supplier.id}>
-              {supplier.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <p className="text-xs text-slate-500">
-        Fornecedores identificados nas entradas de estoque. O filtro não altera
-        os produtos selecionados.
-      </p>
+          <Select value={familyId} onValueChange={setFamilyId}>
+            <SelectTrigger aria-label="Filtrar por família" className="h-12 w-full text-base"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todas as famílias</SelectItem>
+              <SelectItem value="none">Sem família</SelectItem>
+              {families.map(family => <SelectItem key={family.id} value={family.id}>{family.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={showSemiFinished}
+              onChange={(event) => setShowSemiFinished(event.target.checked)}
+              className="h-5 w-5 rounded border-slate-300 accent-slate-900"
+            />
+            Mostrar semiacabados
+          </label>
+        </div>
+      </details>
       <button
         type="button"
-        className="text-sm underline"
+        className="min-h-11 w-full rounded-xl bg-slate-100 px-3 text-sm font-semibold text-slate-700"
         onClick={() => setSelectedOnly((value) => !value)}
       >
         {selectedOnly
@@ -255,10 +301,14 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
               <button
                 type="button"
                 onClick={() => toggleItem(item)}
-                className="flex w-full items-center justify-between gap-3 text-left"
+                aria-pressed={Boolean(selected)}
+                className="flex min-h-12 w-full items-center justify-between gap-3 text-left"
               >
-                <span className="text-sm font-semibold text-slate-900">
-                  {item.name}
+                <span className="min-w-0 break-words text-base font-semibold text-slate-900">
+                  {item.supplierNames[supplierId] || item.name}
+                  {item.supplierNames[supplierId] && item.supplierNames[supplierId] !== item.name ? (
+                    <span className="mt-1 block text-sm font-normal text-slate-500">{item.name}</span>
+                  ) : null}
                 </span>
                 <span
                   className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 ${
@@ -272,12 +322,14 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
               </button>
 
               {selected ? (
-                <div className="mt-3 grid grid-cols-[104px_minmax(0,1fr)] gap-2 border-t border-blue-200 pt-3">
+                <div className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-2 border-t border-blue-200 pt-3">
+                  <div className="min-w-0 space-y-1">
+                    <span className="text-xs font-medium text-slate-600">Unidade de compra</span>
                   <Select
                     value={selected.unit}
                     onValueChange={(unit) => updateItem(item.id, { unit })}
                   >
-                    <SelectTrigger aria-label={`Unidade de ${item.name}`}>
+                    <SelectTrigger className="h-12 text-base" aria-label={`Unidade de compra de ${item.name}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -288,6 +340,9 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
                       ))}
                     </SelectContent>
                   </Select>
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                  <span className="text-xs font-medium text-slate-600">Quantidade</span>
                   <div className="flex h-12 min-w-0 items-center overflow-hidden rounded-xl border border-slate-300 bg-white">
                     <input
                       aria-label={`Quantidade de ${item.name}`}
@@ -301,6 +356,7 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
                     <button
                       type="button"
                       onClick={() => changeQuantity(item.id, -1)}
+                      aria-label={`Diminuir quantidade de ${item.name}`}
                       className="flex h-full w-11 items-center justify-center border-l border-red-200 bg-red-50 text-red-700"
                     >
                       <Minus className="h-5 w-5" />
@@ -308,10 +364,12 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
                     <button
                       type="button"
                       onClick={() => changeQuantity(item.id, 1)}
+                      aria-label={`Aumentar quantidade de ${item.name}`}
                       className="flex h-full w-11 items-center justify-center border-l border-green-200 bg-green-50 text-green-700"
                     >
                       <Plus className="h-5 w-5" />
                     </button>
+                  </div>
                   </div>
                 </div>
               ) : null}

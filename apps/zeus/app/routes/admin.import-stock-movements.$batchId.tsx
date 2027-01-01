@@ -1,3 +1,6 @@
+import { useRouteLoaderData } from "@remix-run/react";
+import { ItemComparisonFields } from "~/components/item-comparison/item-comparison-fields";
+import { ItemComparisonValidationError, loadComparisonOptions, readItemComparisonData, comparisonCreateData } from "~/domain/item/item-comparison.server";
 import { preservesLineDates, resolveBatchImportDate } from "~/domain/stock-movement/stock-import-date-policy";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { redirect } from "@remix-run/node";
@@ -769,6 +772,8 @@ export function ItemSystemMapperCell({
   mobile?: boolean;
   onItemSelected?: () => void;
 }) {
+  const parentData = useRouteLoaderData("routes/admin.import-stock-movements.$batchId") as any;
+  const comparisonOptions = parentData?.payload?.comparisonOptions || { brands: [], families: [] };
   const [itemPickerOpen, setItemPickerOpen] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState(
@@ -1112,7 +1117,7 @@ export function ItemSystemMapperCell({
                 </Button>
               </DialogTrigger>
               <DialogContent
-                className="max-w-md"
+                className="max-h-[90dvh] max-w-md overflow-y-auto"
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
                 }}
@@ -1253,6 +1258,7 @@ export function ItemSystemMapperCell({
                       </SelectContent>
                     </Select>
                   </div>
+                  <ItemComparisonFields options={comparisonOptions} disabled={isCreatingItem} />
                   <Button
                     type="submit"
                     className="w-full"
@@ -1980,12 +1986,14 @@ export async function loader({ params }: LoaderFunctionArgs) {
 
     const db = itemPrismaEntity.client as any;
     const [
+      comparisonOptions,
       selected,
       unitOptions,
       categories,
       suppliers,
       measurementConversionsRaw,
     ] = await Promise.all([
+      loadComparisonOptions(),
       getStockMovementImportBatchView(batchId),
       getAvailableItemUnits(),
       db.category.findMany({
@@ -2223,6 +2231,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
     }
 
     return ok({
+      comparisonOptions,
       selected,
       batchId,
       unitOptions,
@@ -2506,10 +2515,12 @@ export async function action({ request, params }: ActionFunctionArgs) {
         }
       }
 
+      const comparisonData = comparisonCreateData(await readItemComparisonData(formData, db));
       const created = await itemPrismaEntity.create({
+        ...comparisonData,
         name: capitalizeWords(itemName),
         classification: classificationRaw,
-        categoryId,
+        ...(categoryId ? { Category: { connect: { id: categoryId } } } : {}),
         consumptionUm,
         active: true,
         canPurchase: true,
@@ -2673,6 +2684,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 
     return badRequest("Ação inválida");
   } catch (error) {
+    if (error instanceof ItemComparisonValidationError) return badRequest(error.message);
     return serverError(error);
   }
 }

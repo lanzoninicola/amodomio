@@ -72,10 +72,41 @@ class DeployTest(unittest.TestCase):
         for branch in ("master", "deploy/public"):
             self.assertEqual(self.remote_ref(branch).stdout.strip(), head)
 
-    def test_dirty_tree_and_wrong_branch_are_rejected(self):
+    def test_automatic_commit_includes_tracked_new_and_deleted_files(self):
+        for target in ("zeus", "all"):
+            with self.subTest(target=target):
+                tracked = self.repo / "tracked.txt"
+                deleted = self.repo / "deleted.txt"
+                tracked.write_text("before")
+                deleted.write_text("before")
+                self.git("add", "-A")
+                self.commit("tracked files")
+                tracked.write_text("after")
+                deleted.unlink()
+                (self.repo / "new.txt").write_text("new")
+                self.env["DEPLOY_COMMIT_MESSAGE"] = "custom deploy message"
+                self.deploy(target)
+                head = self.git("rev-parse", "HEAD")
+                self.assertEqual(self.git("log", "-1", "--format=%s"), "custom deploy message")
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertEqual(self.remote_ref("master").stdout.strip(), head)
+                if target == "all":
+                    self.assertEqual(self.remote_ref("deploy/public").stdout.strip(), head)
+                self.deploy(target)
+                self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_default_automatic_commit_message(self):
+        (self.repo / "pending.txt").write_text("pending")
+        self.env.pop("DEPLOY_COMMIT_MESSAGE", None)
+        self.deploy("zeus")
+        self.assertEqual(self.git("log", "-1", "--format=%s"),
+                         "chore: save pending changes before deploy")
+
+    def test_dirty_public_and_wrong_branch_are_rejected(self):
         dirty = self.repo / "pending.txt"
         dirty.write_text("pending")
-        self.deploy("all", success=False)
+        self.deploy("public", success=False)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.initial)
         self.assertTrue(dirty.exists())
         dirty.unlink()
         self.git("checkout", "-b", "feature")

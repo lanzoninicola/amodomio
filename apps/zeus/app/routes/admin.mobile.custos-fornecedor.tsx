@@ -1,10 +1,13 @@
+import { defer } from "@remix-run/node";
+import { Await } from "@remix-run/react";
+import { Suspense } from "react";
+import { ComparisonFilters } from "~/components/item-comparison/comparison-filters";
 import type { LoaderFunctionArgs, MetaFunction } from "@remix-run/node";
 import { Form, Link, useLoaderData, useNavigation } from "@remix-run/react";
 import { ChevronRight, Search } from "lucide-react";
 import { useState } from "react";
 import { Separator } from "~/components/ui/separator";
 import { loadSupplierItemCostsPayload } from "~/domain/item/item-cost-monitoring.server";
-import { ok } from "~/utils/http-response.server";
 
 export const meta: MetaFunction = () => [{ title: "Admin Mobile | Custos por fornecedor" }];
 
@@ -28,12 +31,15 @@ function fmtDateShort(value: Date | string | null | undefined) {
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  return ok(await loadSupplierItemCostsPayload(request));
+  return defer({ payload: loadSupplierItemCostsPayload(request) });
 }
 
 export default function AdminMobileCustosFornecedorPage() {
-  const data = useLoaderData<typeof loader>();
-  const payload = data.payload as any;
+  const { payload } = useLoaderData<typeof loader>();
+  return <Suspense fallback={<p role="status">Carregando custos...</p>}><Await resolve={payload} errorElement={<p role="alert">Não foi possível carregar os custos. Tente novamente.</p>}>{(resolved) => <SupplierCostContent payload={resolved} />}</Await></Suspense>;
+}
+
+function SupplierCostContent({ payload }: { payload: any }) {
   const navigation = useNavigation();
   const isLoading = navigation.state !== "idle";
   const suppliers: { id: string; name: string }[] = payload.suppliers || [];
@@ -56,6 +62,11 @@ export default function AdminMobileCustosFornecedorPage() {
 
   return (
     <div className="space-y-4 pb-4">
+      <Form method="get" className="space-y-3">
+        <input type="hidden" name="supplier" value={selectedSupplier} />
+        <ComparisonFilters options={payload.comparisonOptions} familyId={payload.familyId} brandId={payload.brandId} />
+        <button type="submit" className="rounded-lg bg-slate-900 px-4 py-2 text-white">Aplicar filtros</button>
+      </Form>
       {/* Supplier search / filter */}
       {!selectedSupplier ? (
         <label className="block">
@@ -76,6 +87,8 @@ export default function AdminMobileCustosFornecedorPage() {
         </label>
       ) : (
         <Form method="get">
+          <input type="hidden" name="familyId" value={payload.familyId} />
+          <input type="hidden" name="brandId" value={payload.brandId} />
           <label className="block">
             <span className="text-sm font-semibold text-slate-900">Fornecedor</span>
             <div className="mt-2 flex items-center gap-2 border-b border-slate-200 pb-3">
@@ -114,7 +127,7 @@ export default function AdminMobileCustosFornecedorPage() {
               {visibleSuppliers.map((s) => (
                 <Link
                   key={s.id}
-                  to={`?supplier=${encodeURIComponent(s.name)}`}
+                  to={`?supplier=${encodeURIComponent(s.name)}&familyId=${encodeURIComponent(payload.familyId)}&brandId=${encodeURIComponent(payload.brandId)}`}
                   className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3"
                 >
                   <span className="text-sm font-medium text-slate-900">{s.name}</span>

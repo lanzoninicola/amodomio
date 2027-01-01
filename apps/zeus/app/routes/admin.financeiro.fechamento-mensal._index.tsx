@@ -243,7 +243,10 @@ export async function action({ request }: ActionFunctionArgs) {
         const file = form.get("file");
         if (!file || typeof file === "string")
           throw new Error("Selecione um arquivo XLSX.");
-        const preview = await parseMonthlyCloseExcel(file);
+        const preview = await parseMonthlyCloseExcel(file, {
+          referenceMonth: Number(form.get("referenceMonth")),
+          referenceYear: Number(form.get("referenceYear")),
+        });
         const existing = await monthlyCloseRepo.findUnique({
           where: {
             referenceYear_referenceMonth: {

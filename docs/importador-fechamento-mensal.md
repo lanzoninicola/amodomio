@@ -1,12 +1,12 @@
 # Importação do fechamento mensal
 
-A página `/admin/financeiro/fechamento-mensal` oferece **Importar Excel → revisar → Aprovar e salvar** em um diálogo integrado. A análise não grava dados. Os arquivos financeiros originais não fazem parte do repositório.
+A página `/admin/financeiro/fechamento-mensal` oferece **Importar Excel → informar mês/ano e selecionar arquivo → Analisar arquivo → revisar → Aprovar e salvar** em um diálogo integrado. A análise não grava dados. Os arquivos financeiros originais não fazem parte do repositório.
 
 ## Leitura e revisão
 
 O parser aceita XLSX de até 10 MB, verifica o tamanho descompactado e limita a quantidade de células. Usa somente resultados salvos de fórmulas; não executa fórmulas, macros ou links externos. Caches indisponíveis ficam sem valor. Resultados numéricos zero são preservados, inclusive nos modelos de fórmulas do ExcelJS.
 
-O período precisa concordar entre nome do arquivo quando reconhecido, Fluxo de Caixa e lançamentos das abas auxiliares quando disponíveis. A importação trabalha com o período primário do arquivo, sem reimportar seu histórico. Cabeçalhos caixa e COMP, nomes de contas e limites da seção identificam os dados. Linhas ocultas são consideradas. A segunda ocorrência de INVESTIMENTOS representa saldo patrimonial e é ignorada.
+Mês e ano são informados explicitamente antes da análise. Divergência com o período encontrado no Excel bloqueia a análise e permite corrigir a seleção. O período precisa concordar entre nome do arquivo quando reconhecido, Fluxo de Caixa e lançamentos das abas auxiliares quando disponíveis. A importação trabalha com o período primário do arquivo, sem reimportar seu histórico. Cabeçalhos caixa e COMP, nomes de contas e limites da seção identificam os dados. Linhas ocultas são consideradas. A segunda ocorrência de INVESTIMENTOS representa saldo patrimonial e é ignorada.
 
 Agrupamentos permanecem independentes dos detalhes. A revisão permite editar, ignorar e consultar a origem de cada candidato. Propostas de classificação aparecem como **Requer revisão**. Ausências preservam campos existentes. Em períodos novos, a aprovação explícita aceita zero para campos ainda sem valor, com aviso específico para agrupamentos essenciais ausentes.
 

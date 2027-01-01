@@ -1,8 +1,9 @@
+import { ComparisonFilters } from "~/components/item-comparison/comparison-filters";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/node";
 import { defer, redirect } from "@remix-run/node";
 import { Await, Form, useLoaderData, useNavigation } from "@remix-run/react";
 import { Check, ShoppingBasket } from "lucide-react";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import {
   getMobilePurchaseList,
   listMobilePurchaseSuppliers,
@@ -71,6 +72,9 @@ export default function AdminMobilePedidoCompraPorProdutosLista() {
 
 function PurchaseList({ list, suppliers }: { list: any; suppliers: any[] }) {
   const navigation = useNavigation();
+  const [familyId, setFamilyId] = useState("all");
+  const families = Array.from(new Map<string, any>(list.Items.flatMap((row: any) => row.Item?.ComparisonFamily ? [[row.Item.ComparisonFamily.id, row.Item.ComparisonFamily]] : [])).values()).sort((a, b) => a.name.localeCompare(b.name));
+  const visibleItems = list.Items.filter((row: any) => familyId === "all" || (familyId === "none" ? !row.Item?.ComparisonFamily : row.Item?.ComparisonFamily?.id === familyId));
   const purchasedCount = list.Items.filter(
     (item: any) => item.purchased
   ).length;
@@ -109,8 +113,10 @@ function PurchaseList({ list, suppliers }: { list: any; suppliers: any[] }) {
       >
         Enviar pendentes pelo WhatsApp
       </a>
+      <ComparisonFilters options={{ families, brands: [] }} familyId={familyId} onFamilyChange={setFamilyId} brands={false} />
+      <p className="text-xs text-slate-500">{visibleItems.length} de {list.Items.length} itens. O envio pelo WhatsApp inclui todos os pendentes da lista.</p>
       <div className="space-y-2">
-        {list.Items.map((item: any) => (
+        {visibleItems.map((item: any) => (
           <Form
             key={item.id}
             method="post"

@@ -11,7 +11,12 @@ cd "$(git rev-parse --show-toplevel)"
 BRANCH=$(git symbolic-ref --quiet --short HEAD || true)
 [ "$BRANCH" = "master" ] || fail "Execute na branch master (atual: ${BRANCH:-HEAD destacado})."
 [ -z "$(git ls-files --unmerged)" ] || fail "Resolva os conflitos antes de publicar."
-[ -z "$(git status --porcelain)" ] || fail "Existem alterações pendentes. Faça os commits antes de publicar."
+if [ -n "$(git status --porcelain)" ]; then
+  [ "$TARGET" != "public" ] || fail "Existem alterações pendentes. Execute deploy:zeus primeiro para fazer commit e publicar master."
+  echo "Criando commit com todas as alterações pendentes..."
+  git add -A
+  git commit -m "${DEPLOY_COMMIT_MESSAGE:-chore: save pending changes before deploy}"
+fi
 COMMIT=$(git rev-parse HEAD)
 
 # Atualiza apenas referências remotas; nunca troca a branch de trabalho.

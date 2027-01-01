@@ -54,11 +54,14 @@ function checkZip(buffer: Buffer) {
   }
   if (!entries) throw new Error("Arquivo XLSX inválido.");
 }
-export async function parseMonthlyCloseExcel(file: {
-  name: string;
-  size: number;
-  arrayBuffer(): Promise<ArrayBuffer>;
-}): Promise<ImportPreview> {
+export async function parseMonthlyCloseExcel(
+  file: {
+    name: string;
+    size: number;
+    arrayBuffer(): Promise<ArrayBuffer>;
+  },
+  selectedPeriod?: { referenceMonth: number; referenceYear: number }
+): Promise<ImportPreview> {
   if (!/\.xlsx$/i.test(file.name) || file.size > 10 * 1024 * 1024 || !file.size)
     throw new Error("Selecione um arquivo .xlsx de até 10 MB.");
   const buffer = Buffer.from(await file.arrayBuffer());
@@ -80,6 +83,16 @@ export async function parseMonthlyCloseExcel(file: {
     (s) => normalize(s.name) === "nova dre"
   );
   if (!sheet) throw new Error("Aba Nova DRE não encontrada.");
+  if (
+    selectedPeriod &&
+    (!Number.isInteger(selectedPeriod.referenceMonth) ||
+      selectedPeriod.referenceMonth < 1 ||
+      selectedPeriod.referenceMonth > 12 ||
+      !Number.isInteger(selectedPeriod.referenceYear) ||
+      selectedPeriod.referenceYear < 2000 ||
+      selectedPeriod.referenceYear > 2100)
+  )
+    throw new Error("Informe um mês e ano válidos para o arquivo.");
   const named = file.name.match(/^(\d{2}|\d{4})[_-](\d{2})[_-]/);
   const periods: string[] = [];
   if (named)
@@ -108,6 +121,14 @@ export async function parseMonthlyCloseExcel(file: {
         seen.add(`${date.getUTCFullYear()}-${date.getUTCMonth() + 1}`);
     });
     if (seen.size === 1) periods.push([...seen][0]);
+  }
+  if (selectedPeriod) {
+    const selected = `${selectedPeriod.referenceYear}-${selectedPeriod.referenceMonth}`;
+    if (periods.some((period) => period !== selected))
+      throw new Error(
+        `O período informado (${selectedPeriod.referenceMonth}/${selectedPeriod.referenceYear}) diverge do período encontrado no Excel. Confira o mês, o ano e o arquivo selecionados.`
+      );
+    periods.push(selected);
   }
   if (!periods.length || new Set(periods).size !== 1)
     throw new Error(

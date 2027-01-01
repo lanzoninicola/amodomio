@@ -1,3 +1,8 @@
+import { defer } from "@remix-run/node";
+import { Await } from "@remix-run/react";
+import { Suspense } from "react";
+import { ComparisonFilters } from "~/components/item-comparison/comparison-filters";
+import { FamilyCostComparison } from "~/components/item-comparison/family-cost-comparison";
 import type { LoaderFunctionArgs, MetaFunction } from "@remix-run/node";
 import { Form, Link, useLoaderData, useNavigation } from "@remix-run/react";
 import { useEffect, useState } from "react";
@@ -5,7 +10,6 @@ import { Search } from "lucide-react";
 import { CostTrendChart } from "~/components/item-cost-monitoring/cost-trend-chart";
 import { SearchableMultiSelect } from "~/components/ui/searchable-multi-select";
 import { loadItemCostMonitoringPayload } from "~/domain/item/item-cost-monitoring.server";
-import { ok } from "~/utils/http-response.server";
 
 export const meta: MetaFunction = () => [{ title: "Admin | Consulta de custo" }];
 
@@ -29,7 +33,7 @@ function fmtDateShort(value: Date | string | null | undefined) {
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  return ok(await loadItemCostMonitoringPayload(request));
+  return defer({ payload: loadItemCostMonitoringPayload(request) });
 }
 
 function MetricCard({
@@ -57,8 +61,11 @@ function getAverageWindow(item: any, windowDays: number) {
 }
 
 export default function AdminCostMonitoringRoute() {
-  const data = useLoaderData<typeof loader>();
-  const payload = data.payload as any;
+  const { payload } = useLoaderData<typeof loader>();
+  return <Suspense fallback={<p role="status">Carregando custos...</p>}><Await resolve={payload} errorElement={<p role="alert">Não foi possível carregar os custos. Tente novamente.</p>}>{(resolved) => <CostMonitoringContent payload={resolved} />}</Await></Suspense>;
+}
+
+function CostMonitoringContent({ payload }: { payload: any }) {
   const navigation = useNavigation();
   const items = payload.items || [];
   const filters = payload.filters || { q: "", itemIds: [] };
@@ -117,7 +124,8 @@ export default function AdminCostMonitoringRoute() {
         </div>
       </div>
 
-      <Form method="get" className="border-b border-slate-200 pb-4">
+      <Form method="get" className="space-y-3 border-b border-slate-200 pb-4">
+        <ComparisonFilters options={payload.comparisonOptions} familyId={filters.familyId} brandId={filters.brandId} />
         {selectedItemIds.map((itemId) => (
           <input key={itemId} type="hidden" name="itemId" value={itemId} />
         ))}
@@ -136,7 +144,6 @@ export default function AdminCostMonitoringRoute() {
             />
             <button
               type="submit"
-              disabled={selectedItemIds.length === 0}
               className="inline-flex h-10 items-center gap-2 rounded-full bg-slate-950 px-4 text-sm font-medium text-white"
             >
               <Search className="h-4 w-4" />
@@ -146,13 +153,14 @@ export default function AdminCostMonitoringRoute() {
         </label>
       </Form>
 
-      {selectedItemIds.length === 0 ? (
+      <FamilyCostComparison items={items} familyId={filters.familyId} />
+      {selectedItemIds.length === 0 && filters.familyId === "all" && filters.brandId === "all" ? (
         <section className="py-8 text-center text-sm text-slate-600">
           Selecione um ou mais itens para consultar último custo, médias de 30, 60 e 90 dias, fornecedores recentes e andamento do custo.
         </section>
       ) : null}
 
-      {selectedItemIds.length > 0 && items.length === 0 ? (
+      {(selectedItemIds.length > 0 || filters.familyId !== "all" || filters.brandId !== "all") && items.length === 0 ? (
         <section className="py-8 text-center text-sm text-slate-600">
           Nenhum item ativo encontrado para a seleção informada.
         </section>

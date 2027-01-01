@@ -135,6 +135,29 @@ describe("monthly close Excel", () => {
     expect(p.fields.vendaCartaoAmount.value).toBe(100);
     expect(p.fields.taxaCartaoPerc.value).toBe(3);
   });
+  it("checks the period explicitly informed before importing", async () => {
+    const file = await fixture();
+    await expect(
+      parseMonthlyCloseExcel(file, { referenceMonth: 8, referenceYear: 2026 })
+    ).rejects.toThrow("período informado");
+    await expect(
+      parseMonthlyCloseExcel(file, { referenceMonth: 7, referenceYear: 2025 })
+    ).rejects.toThrow("período informado");
+    const result = await parseMonthlyCloseExcel(file, {
+      referenceMonth: 7,
+      referenceYear: 2026,
+    });
+    expect(result.referenceMonth).toBe(7);
+    expect(result.referenceYear).toBe(2026);
+  });
+  it("requires a valid explicit period", async () => {
+    await expect(
+      parseMonthlyCloseExcel(await fixture(), {
+        referenceMonth: 0,
+        referenceYear: 0,
+      })
+    ).rejects.toThrow("mês e ano válidos");
+  });
   it("rejects conflicting dates", async () => {
     await expect(
       parse((w) => {

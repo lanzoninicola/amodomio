@@ -1,3 +1,5 @@
+import { useRouteLoaderData } from "@remix-run/react";
+import { ItemComparisonFields } from "~/components/item-comparison/item-comparison-fields";
 import { isCostIncrease } from "~/domain/stock-movement/cost-review";
 import { Link, useFetcher, useOutletContext, useParams, useRevalidator, useSearchParams } from '@remix-run/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -352,6 +354,7 @@ function PendingCostReviewBadgeAction({
 }
 
 export default function AdminImportStockMovementsBatchLineDetailRoute() {
+  const parentData = useRouteLoaderData("routes/admin.import-stock-movements.$batchId") as any;
   const { lines, items, selectedBatch, unitOptions, itemUnitOptionsByItemId, measurementConversions, itemCostHints } =
     useOutletContext<AdminImportStockMovementsBatchOutletContext>();
   const params = useParams();
@@ -760,7 +763,7 @@ export default function AdminImportStockMovementsBatchLineDetailRoute() {
                                   </Button>
                                 </DialogTrigger>
                                 <DialogContent
-                                  className="max-w-md"
+                                  className="max-h-[90dvh] max-w-md overflow-y-auto"
                                   onCloseAutoFocus={(event) => {
                                     event.preventDefault();
                                   }}
@@ -828,6 +831,7 @@ export default function AdminImportStockMovementsBatchLineDetailRoute() {
                                         </SelectContent>
                                       </Select>
                                     </div>
+                                    <ItemComparisonFields options={parentData?.payload?.comparisonOptions || { families: [], brands: [] }} disabled={isCreatingItem} />
                                     <Button type="submit" className="w-full" disabled={isCreatingItem}>
                                       {isCreatingItem ? 'Criando e vinculando...' : 'Criar e vincular'}
                                     </Button>

@@ -12,6 +12,7 @@ export type SupplierOrderSupplier = {
 export type SupplierOrderProduct = {
   itemId: string;
   itemName: string;
+  family?: { id: string; name: string; comparisonUnit: string } | null;
   consumptionUm: string | null;
   linkedUnitOptions: string[];
   lastPurchaseUnit: string | null;
@@ -63,6 +64,7 @@ export async function listSupplierOrderProducts(supplierId: string): Promise<{
       select: {
         id: true,
         name: true,
+        ComparisonFamily: { select: { id: true, name: true, comparisonUnit: true } },
         consumptionUm: true,
         ItemUnit: { select: { unitCode: true } },
       },
@@ -95,6 +97,7 @@ export async function listSupplierOrderProducts(supplierId: string): Promise<{
     itemMap.set(item.id, {
       itemId: item.id,
       itemName: item.name,
+      family: item.ComparisonFamily || null,
       consumptionUm: item.consumptionUm ?? null,
       linkedUnitOptions,
       lastPurchaseUnit: null,

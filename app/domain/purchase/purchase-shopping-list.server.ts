@@ -23,6 +23,10 @@ export async function listMobilePurchaseCatalog() {
       select: {
         id: true,
         name: true,
+        classification: true,
+        comparisonFamilyId: true,
+        ComparisonFamily: { select: { id: true, name: true, comparisonUnit: true } },
+        Brand: { select: { name: true } },
         purchaseUm: true,
         consumptionUm: true,
         ItemUnit: { select: { unitCode: true } },
@@ -32,8 +36,8 @@ export async function listMobilePurchaseCatalog() {
             deletedAt: null,
             supplierId: { not: null },
           },
-          distinct: ["supplierId"],
-          select: { Supplier: { select: { id: true, name: true } } },
+          orderBy: [{ movementAt: { sort: "desc", nulls: "last" } }, { appliedAt: "desc" }, { id: "desc" }],
+          select: { quantityUnit: true, movementUnit: true, metadata: true, ImportLine: { select: { ingredientName: true } }, Supplier: { select: { id: true, name: true } } },
         },
       },
     }),
@@ -41,9 +45,27 @@ export async function listMobilePurchaseCatalog() {
   ]);
 
   return items.map((item: any) => {
+    const normalizeUnit = (unit: unknown) => String(unit || "").trim().toUpperCase();
+    const movementUnits = item.StockMovement.map((movement: any) =>
+      normalizeUnit(movement.quantityUnit) || normalizeUnit(movement.movementUnit)
+    ).filter(Boolean);
+    const supplierUnits: Record<string, string> = {};
+    const supplierNames: Record<string, string> = {};
+    for (const movement of item.StockMovement) {
+      const supplierName = String(movement.ImportLine?.ingredientName || movement.metadata?.ingredientName || "").trim();
+      if (movement.Supplier && supplierName && !supplierNames[movement.Supplier.id]) {
+        supplierNames[movement.Supplier.id] = supplierName;
+      }
+      const unit = normalizeUnit(movement.quantityUnit) || normalizeUnit(movement.movementUnit);
+      if (movement.Supplier && unit && !supplierUnits[movement.Supplier.id]) {
+        supplierUnits[movement.Supplier.id] = unit;
+      }
+    }
     const unitOptions = Array.from(
       new Set(
         [
+          "UN",
+          ...movementUnits,
           item.purchaseUm,
           item.consumptionUm,
           ...item.ItemUnit.map((row: { unitCode: string }) => row.unitCode),
@@ -61,15 +83,18 @@ export async function listMobilePurchaseCatalog() {
     return {
       id: item.id,
       name: item.name,
-      suppliers: item.StockMovement.map(
-        (movement: any) => movement.Supplier
-      ).filter(Boolean),
+      classification: item.classification,
+      family: item.ComparisonFamily || null,
+      brandName: item.Brand?.name || null,
+      suppliers: Array.from(new Map<string, { id: string; name: string }>(
+        item.StockMovement.filter((movement: any) => movement.Supplier).map(
+          (movement: any) => [movement.Supplier.id, movement.Supplier]
+        )
+      ).values()),
+      supplierUnits,
+      supplierNames,
       unitOptions,
-      defaultUnit: String(
-        item.purchaseUm || item.consumptionUm || unitOptions[0] || "UN"
-      )
-        .trim()
-        .toUpperCase(),
+      defaultUnit: "UN",
     };
   });
 }
@@ -122,7 +147,7 @@ export async function getMobilePurchaseList(listId: string) {
       Items: {
         orderBy: [{ purchased: "asc" }, { createdAt: "asc" }],
         include: {
-          Item: { select: { id: true, name: true } },
+          Item: { select: { id: true, name: true, ComparisonFamily: { select: { id: true, name: true, comparisonUnit: true } } } },
           Supplier: { select: { id: true, name: true } },
         },
       },
