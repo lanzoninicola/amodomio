@@ -74,6 +74,32 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 
+type SupplierCost = {
+  supplierId: string | null;
+  supplierName: string;
+  costAmount: number;
+  unit: string | null;
+  date: string | Date | null;
+};
+
+const moneyFormatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
+function CostSummary({ cost }: { cost: SupplierCost }) {
+  const date = cost.date ? new Date(cost.date) : null;
+  return (
+    <div className="flex min-w-0 items-start justify-between gap-3 text-sm">
+      <div className="min-w-0">
+        <p className="break-words font-medium text-slate-700">{cost.supplierName}</p>
+        {date && !Number.isNaN(date.getTime()) ? <p className="text-xs font-normal text-slate-500">{date.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</p> : null}
+      </div>
+      <p className="shrink-0 font-semibold tabular-nums text-slate-900">
+        {moneyFormatter.format(cost.costAmount)}
+        <span className="block text-right text-xs font-normal text-slate-500">{cost.unit ? `por ${cost.unit}` : "Unidade não informada"}</span>
+      </p>
+    </div>
+  );
+}
+
 type CatalogItem = {
   family: { id: string; name: string; comparisonUnit: string } | null;
   brandName: string | null;
@@ -85,6 +111,7 @@ type CatalogItem = {
   defaultUnit: string;
   supplierUnits: Record<string, string>;
   supplierNames: Record<string, string>;
+  supplierCosts: SupplierCost[];
 };
 
 type Selection = Record<string, { quantity: string; unit: string }>;
@@ -291,6 +318,9 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
       <div className="space-y-2">
         {visibleCatalog.map((item) => {
           const selected = selection[item.id];
+          const latestCost = supplierId === "all" ? item.supplierCosts[0] :
+            item.supplierCosts.find(cost => cost.supplierId === supplierId);
+          const otherCosts = item.supplierCosts.filter(cost => cost !== latestCost);
           return (
             <article
               key={item.id}
@@ -321,6 +351,10 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
                 </span>
               </button>
 
+              <div className="mt-2 rounded-lg bg-slate-50 p-2.5">
+                <p className="mb-1 text-xs font-medium text-slate-500">Último custo{supplierId === "all" ? " registrado" : " do fornecedor"}</p>
+                {latestCost ? <CostSummary cost={latestCost} /> : <p className="text-sm text-slate-500">Sem custo registrado.</p>}
+              </div>
               {selected ? (
                 <div className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-2 border-t border-blue-200 pt-3">
                   <div className="min-w-0 space-y-1">
@@ -371,6 +405,13 @@ function NewPurchaseListForm({ catalog }: { catalog: CatalogItem[] }) {
                     </button>
                   </div>
                   </div>
+                </div>
+              ) : null}
+              {selected ? (
+                <div className="mt-3 border-t border-slate-200 pt-3">
+                  <p className="mb-2 text-sm font-semibold text-slate-700">Outros fornecedores</p>
+                  {otherCosts.length ? <div className="space-y-3">{otherCosts.map(cost => <CostSummary key={cost.supplierName} cost={cost} />)}</div> :
+                    <p className="text-sm text-slate-500">Sem custos de outros fornecedores.</p>}
                 </div>
               ) : null}
             </article>

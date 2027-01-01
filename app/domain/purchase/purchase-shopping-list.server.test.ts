@@ -95,3 +95,22 @@ it("keeps the latest imported product name for each supplier", async () => {
   expect(item.name).toBe("Produto interno");
   expect(item.supplierNames).toEqual({ s: "Produto fornecedor CX 12", other: "Produto outro" });
 });
+it("shows the latest cost per supplier from the reference variation with its recorded unit", async () => {
+  mocks.find.mockResolvedValue([{
+    id: "p", name: "Produto", ItemUnit: [],
+    StockMovement: [{ Supplier: { id: "s", name: "Fornecedor" } }],
+    ItemVariation: [
+      { isReference: false, ItemCostVariationHistory: [{ costAmount: 999, metadata: { supplierName: "Ignorar" } }] },
+      { isReference: true, ItemCostVariationHistory: [
+        { costAmount: 25, unit: "CX", validFrom: "2027-01-01", metadata: { supplierName: "Fornecedor", supplierId: "s" } },
+        { costAmount: 20, unit: "KG", createdAt: "2026-12-30", metadata: { supplierName: "Outro" } },
+        { costAmount: 22, unit: "CX", metadata: { supplierName: "FORNECEDOR" } },
+        { costAmount: null, metadata: { supplierName: "Sem custo" } },
+      ] },
+    ],
+  }]);
+  expect((await listMobilePurchaseCatalog())[0].supplierCosts).toEqual([
+    { supplierId: "s", supplierName: "Fornecedor", costAmount: 25, unit: "CX", date: "2027-01-01" },
+    { supplierId: null, supplierName: "Outro", costAmount: 20, unit: "KG", date: "2026-12-30" },
+  ]);
+});

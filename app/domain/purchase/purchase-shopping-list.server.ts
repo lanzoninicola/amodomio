@@ -30,6 +30,18 @@ export async function listMobilePurchaseCatalog() {
         purchaseUm: true,
         consumptionUm: true,
         ItemUnit: { select: { unitCode: true } },
+        ItemVariation: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: "asc" },
+          select: {
+            isReference: true,
+            ItemCostVariationHistory: {
+              orderBy: [{ validFrom: "desc" }, { createdAt: "desc" }],
+              take: 90,
+              select: { costAmount: true, unit: true, validFrom: true, createdAt: true, metadata: true },
+            },
+          },
+        },
         StockMovement: {
           where: {
             direction: "entry",
@@ -60,6 +72,28 @@ export async function listMobilePurchaseCatalog() {
       if (movement.Supplier && unit && !supplierUnits[movement.Supplier.id]) {
         supplierUnits[movement.Supplier.id] = unit;
       }
+    }
+    const variations = item.ItemVariation || [];
+    const primaryVariation = variations.find((variation: any) => variation.isReference) || variations[0];
+    const supplierCosts: Array<{ supplierId: string | null; supplierName: string; costAmount: number; unit: string | null; date: Date | string | null }> = [];
+    const seenSuppliers = new Set<string>();
+    for (const row of primaryVariation?.ItemCostVariationHistory || []) {
+      const supplierName = String(row.metadata?.supplierName || "").trim();
+      const key = supplierName.toLocaleLowerCase("pt-BR");
+      if (!supplierName || seenSuppliers.has(key)) continue;
+      if (row.costAmount == null || !Number.isFinite(Number(row.costAmount))) continue;
+      seenSuppliers.add(key);
+      const supplier = item.StockMovement.find((movement: any) =>
+        movement.Supplier && (movement.Supplier.id === row.metadata?.supplierId ||
+          movement.Supplier.name.trim().toLocaleLowerCase("pt-BR") === key)
+      )?.Supplier;
+      supplierCosts.push({
+        supplierId: supplier?.id || null,
+        supplierName,
+        costAmount: Number(row.costAmount),
+        unit: normalizeUnit(row.unit) || null,
+        date: row.validFrom || row.createdAt || null,
+      });
     }
     const unitOptions = Array.from(
       new Set(
@@ -93,6 +127,7 @@ export async function listMobilePurchaseCatalog() {
       ).values()),
       supplierUnits,
       supplierNames,
+      supplierCosts,
       unitOptions,
       defaultUnit: "UN",
     };
