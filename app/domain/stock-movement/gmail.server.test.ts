@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), settings: vi.fn(), find: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), account: vi.fn(), settings: vi.fn(), find: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }));
 vi.mock('~/domain/auth/google.server', () => ({ authenticator: { isAuthenticated: mocks.auth } }));
 vi.mock('./gmail-settings.server', () => ({ GMAIL_CONTEXT: 'stock-gmail', getGmailSettings: mocks.settings }));
-vi.mock('~/lib/prisma/client.server', () => ({ default: { setting: { findFirst: mocks.find, create: mocks.create, update: mocks.update, deleteMany: mocks.remove } } }));
+vi.mock('~/lib/prisma/client.server', () => ({ default: { setting: { findFirst: mocks.find, create: mocks.create, update: mocks.update, deleteMany: mocks.remove }, userAccess: { findFirst: mocks.account } } }));
 import { beginGmailOAuth, completeGmailOAuth, disconnectGmail, downloadGmailInvoice, GMAIL_SCOPE, gmailConnectionStatus, requireGmailAdmin, searchGmailInvoices, xmlAttachments } from './gmail.server';
 
 const origin = 'http://localhost:3000';
@@ -15,6 +15,7 @@ beforeEach(() => {
   vi.stubEnv('GMAIL_TOKEN_ENCRYPTION_SECRET', 'test-encryption-secret-not-production');
   vi.stubEnv('GMAIL_CLIENT_SECRET', 'test-client-secret');
   mocks.auth.mockResolvedValue({ email: 'admin@example.com', roles: ['admin'] });
+  mocks.account.mockResolvedValue({ id: 'user-admin', email: 'admin@example.com', name: 'Admin', roles: ['admin'], isActive: true });
   mocks.settings.mockResolvedValue({ clientId: 'client-id', callbackUrl: `${origin}/auth/gmail/callback`, accountEmail: 'invoices@example.com' });
   mocks.find.mockResolvedValue(null);
   fetchMock = vi.fn();
@@ -43,8 +44,30 @@ describe('Gmail OAuth and API boundary', () => {
     mocks.auth.mockResolvedValueOnce(null);
     await expect(requireGmailAdmin(request())).rejects.toMatchObject({ status: 302 });
     mocks.auth.mockResolvedValueOnce({ email: 'operator@example.com', roles: [] });
+    mocks.account.mockResolvedValueOnce({ id: 'operator', email: 'operator@example.com', roles: ['user'], isActive: true });
     await expect(requireGmailAdmin(request())).rejects.toMatchObject({ status: 403 });
     await expect(requireGmailAdmin(new Request(`${origin}/x`, { headers: { Origin: 'https://other.example' } }), true)).rejects.toMatchObject({ status: 403 });
+  });
+  it('accepts current database administration even when the login cookie has no roles', async () => {
+    mocks.auth.mockResolvedValue({ email: ' ADMIN@example.com ', roles: [] });
+    mocks.account.mockResolvedValue({ id: 'current-admin', email: 'admin@example.com', name: 'Admin', roles: ['superAdmin'], isActive: true });
+    expect(await requireGmailAdmin(request())).toMatchObject({ id: 'current-admin', email: 'admin@example.com', roles: ['superAdmin'] });
+    expect(mocks.account).toHaveBeenCalledWith(expect.objectContaining({ where: { email: { equals: 'admin@example.com', mode: 'insensitive' } } }));
+  });
+  it('uses the authenticated account ID rather than another account with the same claimed email', async () => {
+    mocks.auth.mockResolvedValue({ id: 'user-id', email: 'admin@example.com', roles: ['admin'] });
+    await requireGmailAdmin(request());
+    expect(mocks.account).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'user-id' } }));
+  });
+  it.each([
+    null,
+    { id: 'old-admin', roles: ['superAdmin'], isActive: false },
+    { id: 'old-admin', roles: ['user'], isActive: true },
+    { id: 'operator', roles: ['kdsAdmin'], isActive: true },
+  ])('rejects revoked or missing database administration despite an old admin cookie: %j', async account => {
+    mocks.account.mockResolvedValue(account);
+    await expect(requireGmailAdmin(request())).rejects.toMatchObject({ status: 403 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
   it('requests only Gmail read access with offline tokens, state and PKCE', async () => {
     const result = await beginGmailOAuth(request());
@@ -64,6 +87,7 @@ describe('Gmail OAuth and API boundary', () => {
   it('binds the OAuth callback to the initiating administrator', async () => {
     const start = await beginGmailOAuth(request());
     mocks.auth.mockResolvedValue({ email: 'another@example.com', roles: ['admin'] });
+    mocks.account.mockResolvedValue({ id: 'another', email: 'another@example.com', roles: ['admin'], isActive: true });
     const state = new URL(start.headers.get('Location')!).searchParams.get('state');
     const result = await completeGmailOAuth(new Request(`${origin}/auth/gmail/callback?code=code&state=${state}`, { headers: { Cookie: start.headers.get('Set-Cookie')!.split(';')[0] } }));
     expect(result.headers.get('Location')).toContain('error=state');

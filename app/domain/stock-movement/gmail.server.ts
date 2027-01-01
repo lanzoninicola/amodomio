@@ -16,9 +16,19 @@ type Message = { id: string; payload?: Part; internalDate?: string };
 export async function requireGmailAdmin(request: Request, mutation = false) {
   const user = await authenticator.isAuthenticated(request);
   if (!user) throw redirect('/login');
-  if (!user.roles?.some(role => role === 'admin' || role === 'superAdmin')) throw new Response('Acesso restrito a administradores', { status: 403 });
   if (mutation && request.headers.get('Origin') !== new URL(request.url).origin) throw new Response('Origem inválida', { status: 403 });
-  return user;
+  // Google sessions can outlive changes to the account's roles or active state.
+  // The session proves identity; current database permissions authorize Gmail access.
+  const email = String(user.email || '').trim().toLowerCase();
+  if (!user.id && !email) throw new Response('Acesso restrito a administradores', { status: 403 });
+  const account = await prisma.userAccess.findFirst({
+    where: user.id ? { id: user.id } : { email: { equals: email, mode: 'insensitive' } },
+    select: { id: true, email: true, name: true, roles: true, isActive: true },
+  });
+  if (!account?.isActive || !account.roles.some(role => role === 'admin' || role === 'superAdmin')) {
+    throw new Response('Acesso restrito a administradores. Verifique o perfil da sua conta em Usuários.', { status: 403 });
+  }
+  return { ...user, id: account.id, email: account.email || user.email, name: account.name || user.name, roles: account.roles };
 }
 
 function required(name: string) {

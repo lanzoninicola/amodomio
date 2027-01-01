@@ -25,3 +25,9 @@ Em `/admin/import-stock-movements`, **Importar do Gmail** permite conectar a cai
 - **Desconectar** exclui os tokens locais. Para revogar também a autorização no Google, remova o acesso do aplicativo na conta Google. Não apaga lotes ou movimentos já criados.
 
 Referências: [OAuth para aplicativos Web](https://developers.google.com/workspace/gmail/api/auth/web-server), [escopos Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), [anexos Gmail](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get).
+
+## Acesso negado após deploy (HTTP 403)
+
+A integração exige uma conta ativa com perfil `admin` ou `superAdmin` no banco usado pelo Zeus. O acesso é conferido no cadastro atual por ID (ou e-mail para sessões antigas), em vez de depender dos perfis guardados no cookie de login. Uma sessão antiga continua identificando o usuário, mas não mantém permissões que tenham sido revogadas nem impede permissões já concedidas no cadastro. Estar na whitelist de login Google, por si só, não concede administração.
+
+Se o erro persistir, confira a conta autenticada em `/admin/users` e se `PRISMA_DB_URL` no serviço Zeus do Dokploy aponta para o banco esperado. O 403 “Acesso restrito a administradores” ocorre antes da conexão com o Gmail; não indica falha nas credenciais OAuth ou na URI de retorno.
